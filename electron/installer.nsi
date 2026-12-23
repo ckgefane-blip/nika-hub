@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.55"
+!define APPVERSION "1.0.0-rc.56"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 369920
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.55"
-VIFileVersion "1.0.0.55"
+VIProductVersion "1.0.0.56"
+VIFileVersion "1.0.0.56"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -191,6 +191,31 @@ Section "Install"
   Call CloseRunningHub
   SetOutPath "$INSTDIR"
   File /r "${UNPACKED}/*.*"
+  ; rc.56: large payload files may ship split as .partNNN (build-cell
+  ; mmap limit corrupts makensis on >~12MB inputs; rc.55 shipped zero-byte
+  ; payload files and would not open). Reassemble + verify + clean parts.
+  ; No-op when payload was not split (normal Windows build).
+  !macro Reassemble NAME ID
+    IfFileExists "$INSTDIR\${NAME}.part000" 0 reasm_done_${ID}
+      DetailPrint "Assembling ${NAME}..."
+      nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c copy /b "$INSTDIR\${NAME}.part*" "$INSTDIR\${NAME}" >nul'
+      Pop $0
+      Pop $2
+      Delete "$INSTDIR\${NAME}.part*"
+    reasm_done_${ID}:
+  !macroend
+  !insertmacro Reassemble "NIKA AI HUB.exe" exe
+  !insertmacro Reassemble "dxcompiler.dll" dxc
+  !insertmacro Reassemble "icudtl.dat" icu
+  !insertmacro Reassemble "resources.pak" pak
+  IfFileExists "$INSTDIR\${EXENAME}" verify_asar 0
+    MessageBox MB_OK|MB_ICONSTOP "NIKA Hub install incomplete: ${EXENAME} missing. Your data is preserved; please run Setup again."
+    Abort
+  verify_asar:
+  IfFileExists "$INSTDIR\resources\app.asar" verify_done 0
+    MessageBox MB_OK|MB_ICONSTOP "NIKA Hub install incomplete: app.asar missing. Your data is preserved; please run Setup again."
+    Abort
+  verify_done:
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "DisplayVersion" "${APPVERSION}"
