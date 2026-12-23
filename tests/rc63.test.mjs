@@ -212,6 +212,7 @@ await test('live F-06: /v1/messages stream:true emits pure Anthropic SSE', async
   assert.ok(!text.includes('data: [DONE]'));
 });
 hub.kill('SIGKILL'); upstream.close();
-fs.rmSync(tmp, { recursive: true, force: true });
+await new Promise(r => setTimeout(r, 300));
+try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
 console.log(`\nrc63 full: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

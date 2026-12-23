@@ -4,7 +4,7 @@ import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os'
 import path from 'node:path'; import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module'; import assert from 'node:assert';
 const require = createRequire(import.meta.url);
-const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.join(path.dirname((await import('node:url')).fileURLToPath(import.meta.url)), '..');
 const { openDb } = require(path.join(ROOT, 'src/db.js'));
 const C = require(path.join(ROOT, 'src/core.js'));
 const GW = require(path.join(ROOT, 'src/gateway.js'));

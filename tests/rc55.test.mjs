@@ -1,5 +1,5 @@
 import assert from 'node:assert';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
-const require=createRequire(import.meta.url);const ROOT=path.join(path.dirname(new URL(import.meta.url).pathname),'..');const C=require(path.join(ROOT,'src/core.js'));
+const require=createRequire(import.meta.url);const ROOT=path.join(path.dirname((await import('node:url')).fileURLToPath(import.meta.url)),'..');const C=require(path.join(ROOT,'src/core.js'));
 let pass=0,fail=0;const t=(n,f)=>{try{f();pass++;console.log('PASS '+n)}catch(e){fail++;console.log('FAIL '+n+' '+e.message)}};
 for(const label of ['Restricted','RESTRICTED','secret','top-secret','local-only','private','unknown-label','xyz'])
  t('unrecognised/restricted label stays local: '+label,()=>{const c=C.effectiveClassification(label,'hello');assert.ok(C.localOnly(c),c)});
