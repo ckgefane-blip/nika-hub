@@ -3,6 +3,11 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const {openDb,id,now,seedDefaults,TABLES}=require('./db');const {seedCatalog,getKeyUrl,searchTerms}=require('./catalog');
 const C=require('./core');const GW=require('./gateway');const D=require('./discovery');const W=require('./wave4');const W5=require('./wave5');const AC=require('./autoclients');const PORTLIB=require('./port');const H=require('./hero');const B44=require('./base44');const P567=require('./phase567');const HUB2=require('./hub2');
 const APP_VERSION=(()=>{try{return require('../package.json').version}catch{return 'Unknown'}})();
+const CS=require('./clientstatus');
+/* rc.60 gateway process identity: distinguishes a stale last-request
+   record (older version / previous process) from current evidence. */
+const BOOT_ID=crypto.randomUUID();const BOOT_AT=new Date().toISOString();
+const gatewayEvidence=()=>({app:'NIKA Hub',version:APP_VERSION,boot_id:BOOT_ID,boot_at:BOOT_AT,pid:process.pid,port:(()=>{try{return server.address()?.port||null}catch{return null}})(),instance_id:(()=>{try{return setting('instance_id')}catch{return null}})()});
 const DATA=process.env.NIKA_DATA||path.join(__dirname,'..','data');
 try{const marker=path.join(DATA,'pending-restore.json');
  if(fs.existsSync(marker)&&fs.existsSync(path.join(DATA,'pending-restore.db'))){
@@ -22,6 +27,7 @@ try{HUB2.ensureSchema(db);}catch(e){console.log('hub2 schema:',e.message);}
 // and never charge for it (ledger/quota are only written on upstream success).
 const stale=db.prepare("UPDATE requests SET status='interrupted',error='server_restart' WHERE status='running'").run();
 if(stale.changes)console.log(`Recovered ${stale.changes} interrupted request(s) from previous run`);
+try{const bs=db.prepare('INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)');bs.run('gateway_boot_id',BOOT_ID);bs.run('gateway_boot_at',BOOT_AT);bs.run('gateway_version',APP_VERSION);bs.run('gateway_pid',String(process.pid));}catch{}
 const vkey=C.vaultKey(DATA);
 function audit(actor,action,target,detail=''){db.prepare('INSERT INTO audit_log VALUES(?,?,?,?,?,?)').run(id(),actor,action,target,W5.redact(detail).slice(0,500),now());}
 function issueToken(clientId,opts={}){const t='nika_'+crypto.randomBytes(24).toString('base64url');db.prepare('INSERT INTO client_tokens(id,client_id,token_hash,scopes,revoked,created_at,label,suffix) VALUES(?,?,?,?,?,?,?,?)').run(id(),clientId,C.hash(t),opts.scopes||'inference,models',0,now(),opts.label||null,t.slice(-4));return t;}
@@ -535,7 +541,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   else cands=ordered2.list;
   if(routerMode==='new'&&exactId&&!fallbackAllowed&&!cands.some(m=>m.id===exactId)){
    releasePaid(reservation.id);
-   db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at) VALUES(?,?,?,?,?,'chat',?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now());
+   db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
    return err(res,403,'exact_model_unavailable',
     'Exact model '+exactId+' is not eligible right now and no substitute was used. Allow fallback (nika.allow_fallback) to route to another model.',
     {request_id:rid,eligibility:{approved:stages.approved,excluded:stages.excluded,
@@ -543,7 +549,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
      exact_model:exactId,paid_ceiling_usd:+setting('paid_ceiling_usd')||0}});}
   if(routerMode==='new'&&classification==='internal'&&!cands.length&&routerRejected.some(r=>r.reason==='TERMS_NOT_APPROVED')){
    releasePaid(reservation.id);
-   db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at) VALUES(?,?,?,?,?,'chat',?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now());
+   db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
    return err(res,403,'provider_terms_not_approved',
     'Internal material only goes to providers you approved for data terms. Approve a provider in Providers, or send this as public.',
     {request_id:rid,eligibility:{router_rejected:routerRejected,classification}});}
@@ -553,7 +559,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
  if(sessionId&&b.model?.startsWith('auto:')){const st=db.prepare('SELECT * FROM sticky_sessions WHERE id=? AND client_id=?').get(sessionId,client.client_id);
   if(st&&(!st.expires_at||Date.parse(st.expires_at)>Date.now())){
    const i=cands.findIndex(m=>m.id===st.model_id);if(i>0){const [m]=cands.splice(i,1);cands.unshift(m);}}}
- db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,'chat',?)").run(rid,client.client_id,b.model,classification,'running',now());
+ db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?)").run(rid,client.client_id,b.model,classification,'running',now(),APP_VERSION,BOOT_ID);
  if(!cands.length){releasePaid(reservation.id);const elig={approved:stages.approved,excluded:stages.excluded,router_rejected:routerRejected,classification,classification_trace:classDetail,requested_model:b.model||null,paid_ceiling_usd:+setting('paid_ceiling_usd')||0};
   db.prepare("UPDATE requests SET status='blocked',error=?,latency_ms=? WHERE id=?").run((C.localOnly(classification)?'classification_blocked':'no_eligible_model')+' | eligibility '+JSON.stringify(elig),Date.now()-started,rid);
   try{db.prepare('INSERT INTO request_attempts VALUES(?,?,?,?,?,?,?,?)').run(id(),rid,null,b.model,'blocked',JSON.stringify(elig).slice(0,900),Date.now()-started,now());}catch{}
@@ -777,11 +783,11 @@ function requireScope(req,res,...want){const c=auth(req);
   'Token scope does not allow this (needs '+want.join(' or ')+')');return null;}
  return c;}
 let inFlightInference=0;
-route('GET','/api/menu/state',(req,res)=>send(res,200,{theme:setting('theme')||'system',brain_paused:setting('brain_paused')==='1',brain_enabled:setting('brain_enabled')==='1',in_flight:inFlightInference,version:APP_VERSION}));
-route('GET','/healthz',(req,res)=>send(res,200,{status:'ok',app:'NIKA Hub',version:APP_VERSION,port:server.address()?.port||null}));
+route('GET','/api/menu/state',(req,res)=>send(res,200,{theme:setting('theme')||'system',brain_paused:setting('brain_paused')==='1',brain_enabled:setting('brain_enabled')==='1',in_flight:inFlightInference,version:APP_VERSION,boot_id:BOOT_ID,boot_at:BOOT_AT,pid:process.pid}));
+route('GET','/healthz',(req,res)=>send(res,200,{status:'ok',...gatewayEvidence()}));
 route('GET','/readyz',(req,res)=>send(res,200,{status:'ready',models:approvedModels().length}));
 route('GET','/nika/v1/capabilities',(req,res)=>send(res,200,{api_versions:['v1'],inference:{chat_completions:true,responses:true,anthropic_messages:true,embeddings:true,streaming:true,cancellation:true},features:{tools:true,structured_outputs:true,vision:true,mcp:true,fusion:true,compression:true,hedging:true,discovery_watchers:true,connect_flow:true,circuit_breaker:true,sticky_sessions:true,idempotency:true,prometheus_metrics:true,client_detection:true,auto_client_configuration:true,playground:true,command_palette:true,modalities:P567.MODALITY_IDS,keys_depth:true,analytics:true,logs_inspector:true,degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused()},classification:{supported:C.CLASSES,default:'internal',external_client_default:'internal',per_client:true},attribution:{provider:true,upstream_model:true,hub_model:true,fallback:true,mapped_to_auto:true},model_mapping:{specific_chat_name_maps_to_eligible_auto:true,paid_ceiling_respected:true,local_only_respected:true},virtual_models:['auto:free-first','auto:best','auto:private','auto:goal',...H.listChains(db).map(c=>c.callable)]}));
-route('GET','/nika/v1/runtime',(req,res)=>send(res,200,{app:'NIKA Hub',short_name:'NIKA HUB',instance_id:setting('instance_id'),version:APP_VERSION,port:server.address()?.port}));
+route('GET','/nika/v1/runtime',(req,res)=>send(res,200,{short_name:'NIKA HUB',...gatewayEvidence()}));
 route('GET','/openapi.json',(req,res)=>send(res,200,require('./openapi')));
 route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models','inference');if(!client)return;
  const eligible=discoveryEligible(client);
@@ -826,7 +832,7 @@ route('POST','/v1/embeddings',async(req,res)=>{const c=requireScope(req,res,'inf
  let cands=filterAllowed(candidates(embModel,classification,embModel.startsWith('auto:')?embModel:'auto:free-first','embeddings',{tokens_in:estIn,tokens_out:0}),c,estIn,0);
  const reservation=reservePaid(cands,estIn,0);cands=reservation.cands;
  const rid=id();let lastErr=null;
- db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,'embeddings',?)").run(rid,c.client_id,embModel,classification,'running',now());
+ db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'embeddings',?,?,?)").run(rid,c.client_id,embModel,classification,'running',now(),APP_VERSION,BOOT_ID);
  for(let i=0;i<cands.length;i++){const m=cands[i];const keys=keysForModel(m);
   for(let ki=0;ki<Math.max(1,keys.length);ki++){
    try{const j=await upstreamCall(m,null,{path:'/embeddings',rawBody:{model:m.upstream_id,input:b.input},keyRow:keys[ki]||undefined});
@@ -1602,7 +1608,7 @@ route('GET','/api/diagnostics/bundle',(req,res)=>{
  const settings=Object.fromEntries(db.prepare('SELECT k,v FROM settings').all()
   .filter(r=>!scrub(r.k)).map(r=>[r.k,/sk-[A-Za-z0-9_-]{8,}|nik_[A-Za-z0-9_-]{8,}|Bearer\s+\S+|api[_-]?key\s*[:=]/i.test(String(r.v))?'[redacted]':r.v]));
  const counts={};for(const t of require('./db').TABLES){try{counts[t]=db.prepare('SELECT COUNT(*)c FROM '+t).get().c}catch{counts[t]=null}}
- const bundle={format:'nika-diagnostics',version:APP_VERSION,generated_at:now(),
+ const bundle={format:'nika-diagnostics',version:APP_VERSION,generated_at:now(),gateway:gatewayEvidence(),
   secret_scrubbing:'enabled',system:{platform:process.platform,arch:process.arch,node:process.version},
   settings,table_counts:counts,
   audit_recent:db.prepare('SELECT at,actor,action FROM audit_log ORDER BY at DESC LIMIT 50').all(),
@@ -2147,6 +2153,25 @@ route('POST','/api/providers/:id/keys/:keyId/rotate',async(req,res,p)=>{const b=
    stage:e.stage||'network',error:String(e.message).slice(0,300),
    hint:'The provider rejected the new key — the previous working key was preserved unchanged.'});}});
 // ---- Wave 4: local clients detect/import/rollback ----
+route('GET','/api/clients/:id/status',(req,res,p)=>{const cl=db.prepare('SELECT id,name,kind,enabled,last_seen FROM clients WHERE id=?').get(p.id);
+ if(!cl)return err(res,404,'not_found','Client not found');
+ const lr=db.prepare('SELECT id,client_id,requested_model,classification,status,provider,upstream_model,error,created_at,hub_version,boot_id FROM requests WHERE client_id=? ORDER BY created_at DESC LIMIT 1').get(p.id)||null;
+ let cleared=null;try{cleared=JSON.parse(setting('client_status_cleared_'+p.id)||'null')}catch{}
+ const a=CS.assessLastRequest(lr,{version:APP_VERSION,bootId:BOOT_ID,bootAt:BOOT_AT,clearedRequestId:cleared&&cleared.request_id});
+ send(res,200,{ok:true,client:cl,gateway:gatewayEvidence(),preserved_history:true,
+  last_request:lr?{id:lr.id,at:lr.created_at,status:lr.status,requested:lr.requested_model,classification:lr.classification,provider:lr.provider,model:lr.upstream_model,hub_version:lr.hub_version||null,boot_id:lr.boot_id||null,current:a.current,stale:a.stale,cleared:a.cleared,reason:a.reason}:null,
+  next_step:a.current?'Last request is from this gateway process.':'Send a NEW request from this app; only that proves the current build.'});});
+route('POST','/api/clients/:id/status/refresh',async(req,res,p)=>{await body(req).catch(()=>({}));
+ const cl=db.prepare('SELECT id,name FROM clients WHERE id=?').get(p.id);
+ if(!cl)return err(res,404,'not_found','Client not found');
+ const lr=db.prepare('SELECT id,created_at,status,hub_version,boot_id FROM requests WHERE client_id=? ORDER BY created_at DESC LIMIT 1').get(p.id)||null;
+ /* Refresh ONLY the displayed status: mark that exact request cleared.
+    The requests/activity history row is preserved untouched. */
+ if(lr)db.prepare('INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)')
+   .run('client_status_cleared_'+p.id,JSON.stringify({request_id:lr.id,request_at:lr.created_at,cleared_at:now(),gateway_version:APP_VERSION,boot_id:BOOT_ID}));
+ audit('owner','client.status_refresh',p.id,lr?('cleared displayed request '+lr.id+' ('+(lr.hub_version||'unstamped')+'); history preserved'):'no request to clear');
+ send(res,200,{ok:true,client_id:p.id,cleared_request_id:lr?lr.id:null,preserved_history:true,gateway:gatewayEvidence(),
+  message:'Displayed last-request status refreshed. History kept in Activity. Send a new request from '+cl.name+' to verify '+APP_VERSION+'.'});});
 route('GET','/api/clients/detect',(req,res)=>send(res,200,{clients:AC.statusList(db,clientStateOpts()),
  auto_configure:AC.autoEnabled(db),
  note:'Hub auto-detects clients on launch and shows them Detected — not Connected. Choose any approved provider/model (free, limited-time, paid within ceiling, or local — no client is tied to one provider) -> get its API key -> paste key -> Connect & test -> discover -> Add model -> only then Connected (config written backup-first, verified, rollback on failure).'}));
@@ -2719,8 +2744,8 @@ async function runFusion(b,client,classification){
   'Fusion needs at least 2 eligible approved chat models. Connect or add models first.'),
   {code:'fusion_unavailable',status:403});
  const rid=id(),started=Date.now();
- db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,'fusion',?)")
-  .run(rid,client.client_id,'nika:fusion',classification,'running',now());
+ db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'fusion',?,?,?)")
+  .run(rid,client.client_id,'nika:fusion',classification,'running',now(),APP_VERSION,BOOT_ID);
  const settled=await Promise.allSettled(panel.map(async m=>{
   const t0=Date.now();
   const keys=keysForModel(m);let j=null,lastKeyErr=null;
@@ -2824,8 +2849,8 @@ async function runModality(modality,b,client){
  let cands=filterAllowed(modalityCandidates(modality,requested,classification),client,estIn,512);
  const reservation=reservePaid(cands,estIn,512);cands=reservation.cands;
  const rid=id(),started=Date.now();
- db.prepare('INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,?,?)')
-  .run(rid,client.client_id,requested,classification,'running',modality,now());
+ db.prepare('INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,?,?,?,?)')
+  .run(rid,client.client_id,requested,classification,'running',modality,now(),APP_VERSION,BOOT_ID);
  if(!cands.length){releasePaid(reservation.id);
   db.prepare("UPDATE requests SET status='blocked',error='no_eligible_model' WHERE id=?").run(rid);
   throw Object.assign(new Error(C.localOnly(classification)

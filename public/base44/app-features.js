@@ -287,6 +287,7 @@
     var acts = [];
     if (connected) {
       acts.push('<button class="btn btn-xs" data-act="client-test" data-id="'+esc(c.id)+'"'+(busy?' disabled':'')+'>'+(busy?'Testing…':'Test')+'</button>');
+      if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
       acts.push('<button class="btn btn-xs" data-act="client-token" data-id="'+esc(c.id)+'">'+(c.token?'Revoke token':'Create token')+'</button>');
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
@@ -294,6 +295,7 @@
     } else {
       acts.push('<button class="btn btn-xs btn-primary" data-act="client-connect" data-id="'+esc(c.id)+'">Connect</button>');
       acts.push('<button class="btn btn-xs" data-act="client-test" data-id="'+esc(c.id)+'"'+(busy?' disabled':'')+'>'+(busy?'Testing…':'Test')+'</button>');
+      if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
       acts.push('<button class="btn btn-xs" data-act="client-token" data-id="'+esc(c.id)+'">'+(c.token?'Revoke token':'Create token')+'</button>');
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
@@ -308,7 +310,7 @@
           (c.manual?'<span class="chip">Manual setup</span>':'')+testChip+'</div>'+
         '<div class="cl-sub">'+esc(c.kind)+' · '+esc(liveEndpoint(c))+'</div>'+
         '<div class="cl-sub">'+(c.token?'Token '+esc(c.token):'No token yet')+' · '+esc(c.last)+'</div>'+
-        (c.lastRequest?'<div class="cl-sub">Last real request: '+esc(c.lastRequest.at||'')+' · '+esc(c.lastRequest.status||'')+(c.lastRequest.requested?' · asked '+esc(c.lastRequest.requested):'')+(c.lastRequest.model?' · answered '+esc((c.lastRequest.provider||'')+'/'+c.lastRequest.model):'')+'</div>':'<div class="cl-sub">Last real request: none yet</div>')+
+        (c.lastRequest?'<div class="cl-sub">'+(c.lastRequest.stale?'Last real request (historical'+(c.lastRequest.hubVersion?', '+esc(c.lastRequest.hubVersion):'')+'): ':'Last real request: ')+esc(c.lastRequest.at||'')+' · '+esc(c.lastRequest.status||'')+(c.lastRequest.requested?' · asked '+esc(c.lastRequest.requested):'')+(c.lastRequest.model?' · answered '+esc((c.lastRequest.provider||'')+'/'+c.lastRequest.model):'')+'</div>':'<div class="cl-sub">Last real request: none yet</div>')+
         (c.note?'<div class="cl-sub" style="font-family:var(--font);color:var(--muted-2)">'+esc(c.note)+'</div>':'')+
       '</div></div>'+
       '<div class="cl-acts">'+acts.join('')+'</div></div>';
@@ -327,7 +329,7 @@
     return pageHead('Client connections','Apps and tools that point at this gateway.',
         '<button class="btn btn-primary" data-act="add-client">'+icon('plus',16)+'Add client</button>')+
       '<div class="banner" style="background:var(--surface-2);border-color:var(--line);color:var(--muted)">'+icon('info',16)+
-        '<div>Detected means the app was seen on this machine but never completed a handshake. Connected means its last real request through this endpoint and model succeeded. Configured but failing shows the last error.</div></div>'+
+        '<div>Detected means the app was seen on this machine but never completed a handshake. Connected means its last real request through this endpoint and model succeeded. Configured but failing on this build shows the last error; a request from an older build or previous gateway start is labelled historical, not current status — Refresh status clears only the display, history stays in Activity.</div></div>'+
       '<div class="card" style="margin-bottom:18px">'+
         '<div class="card-head"><div><div class="card-title">Connected</div><div class="card-sub">'+connected.length+' client'+(connected.length===1?'':'s')+' with a token</div></div><span class="chip">Live data</span></div>'+
         conn+'</div>'+

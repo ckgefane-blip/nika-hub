@@ -599,6 +599,11 @@ window.NikaGateway = (function(){
           if(r.tokenOnce) notice('Client added (Detected). Token, shown once: '+r.tokenOnce);
           setTimeout(function(){location.reload();},r.tokenOnce?4000:700);
         }).catch(fail);return;}
+    if(act==='client-refresh-status'){stop();
+      api('POST','/api/clients/'+encodeURIComponent(id)+'/status/refresh',{})
+        .then(function(r){notice('Status refreshed — history preserved. Gateway '+(r.gateway?r.gateway.version:'')+' since '+(r.gateway?r.gateway.boot_at:'')+'. Send a new request from this app to verify.');
+          setTimeout(function(){location.reload();},900);})
+        .catch(fail);return;}
     if(act==='client-test'){stop();
       G.testClient({clientId:id}).then(function(r){
         notice(r.trafficVerified

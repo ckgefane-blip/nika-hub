@@ -43,7 +43,7 @@ for(const [table,col] of [['models','modality TEXT'],
  ['provider_keys','last_test_at TEXT'],['provider_keys','last_test_ok INTEGER'],
  ['provider_keys','last_error TEXT'],['provider_keys','last_used_at TEXT'],
  ['requests',"modality TEXT DEFAULT 'chat'"],['requests','units REAL'],['client_tokens','label TEXT'],['client_tokens','suffix TEXT'],['client_tokens','last_used_at TEXT'],
- ['requests','unit_label TEXT']])
+ ['requests','unit_label TEXT'],['requests','hub_version TEXT'],['requests','boot_id TEXT']])
  try{db.exec('ALTER TABLE '+table+' ADD COLUMN '+col)}catch(e){}
 // rc.30 rename: the native client is Jael (was seeded under a legacy id).
 // Migrate the existing row + tokens/history so nothing is lost on upgrade.

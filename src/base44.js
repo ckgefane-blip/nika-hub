@@ -15,6 +15,7 @@
      live seed; theme (System default), density, language (10) and
      profile come from backend settings. */
 const fs = require('fs'), path = require('path');
+const CS = require('./clientstatus');
 const DIR = path.join(__dirname, '..', 'public', 'base44');
 const ORDER = ['shell-top.html', 'app.css', 'shell-mid.html', 'live-data.js',
   'gateway-api-live.js', 'app-routing.js', 'app-features.js', 'app-ops.js',
@@ -308,25 +309,38 @@ function liveData(db, port, setting) {
   for (const t of q(`SELECT client_id, COUNT(*) n, MAX(created_at) last FROM requests GROUP BY client_id`))
     trafficAgg[t.client_id] = t;
   const lastReq = {};
-  for (const r of q(`SELECT client_id,status,requested_model,provider,upstream_model,error,created_at,modality
+  for (const r of q(`SELECT id,client_id,status,requested_model,provider,upstream_model,error,created_at,modality,hub_version,boot_id
       FROM requests WHERE client_id IS NOT NULL ORDER BY created_at DESC LIMIT 500`))
     if (!(r.client_id in lastReq)) lastReq[r.client_id] = r;
+  const bootCtx = { version: VERSION.replace(/^v/, ''),
+    bootId: set('gateway_boot_id'), bootAt: set('gateway_boot_at') };
+  const clearedFor = cid => { const m = setJson('client_status_cleared_' + cid, null);
+    return m && m.request_id ? m.request_id : null; };
   const clients = q(`SELECT * FROM clients ORDER BY CASE id WHEN 'jael-ai' THEN 0 ELSE 1 END, name`)
     .map(c => {
       const auto = autoResults[c.id] || {};
       const traffic = trafficAgg[c.id];
       const lr = lastReq[c.id] || null;
-      const lastOk = !!(lr && (lr.status === 'ok' || lr.status === 'cached'));
+      /* rc.60: only a request served by THIS gateway process/version is
+         current evidence. Older/previous-process/cleared requests are
+         history (kept in Activity), never current Connected/failing. */
+      const assess = CS.assessLastRequest(lr,
+        { ...bootCtx, clearedRequestId: clearedFor(c.id) });
+      const cur = assess.current ? lr : null;
+      const lastOk = !!(cur && (cur.status === 'ok' || cur.status === 'cached'));
       const verified = lastOk; // rc.53: any traffic (incl 403) is NOT connected
       const manual = c.id === 'claude-desktop' || c.id === 'grok-build' || auto.via === 'manual' || auto.format === 'manual';
       const connected = !!(c.enabled && lastOk && auto.status !== 'disconnected');
-      const failing = !!(lr && !lastOk && lr.status !== 'running');
+      const failing = !!(cur && !lastOk && cur.status !== 'running');
       return {
         id: c.id, name: c.name, kind: c.kind || 'Client',
         state: connected ? 'connected' : 'detected',
-        status: connected ? 'connected' : failing ? 'configured_not_working' : (auto.status === 'connected' ? 'configured_unverified' : auto.status || 'detected'),
-        lastRequest: lr ? { at: lr.created_at, status: lr.status, requested: lr.requested_model,
-          provider: lr.provider, model: lr.upstream_model,
+        status: connected ? 'connected' : failing ? 'configured_not_working' : (lr || auto.status === 'connected' ? 'configured_unverified' : auto.status || 'detected'),
+        gatewayVersion: bootCtx.version, gatewayBootAt: bootCtx.bootAt,
+        lastRequest: lr ? { id: lr.id, at: lr.created_at, status: lr.status, requested: lr.requested_model,
+          provider: lr.provider, model: lr.upstream_model, hubVersion: lr.hub_version || null,
+          current: assess.current, stale: assess.stale, cleared: assess.cleared,
+          staleReason: assess.reason,
           error: lr.error ? String(lr.error).slice(0, 240) : null } : null,
         manual, enabled: !!c.enabled,
         endpoint: 'http://127.0.0.1:' + port,
@@ -341,8 +355,10 @@ function liveData(db, port, setting) {
             (lr.error ? ': ' + String(lr.error).slice(0, 180) : '') +
             (/terms|TERMS_NOT_APPROVED|provider_terms/.test(String(lr.error||''))
               ? ' — approve a provider for internal material under Providers → Manage, then retry.' : '')
-          : connected ? 'Connected — last real request succeeded' +
+          : connected ? 'Connected — last real request succeeded on ' + bootCtx.version +
             (lr && lr.upstream_model ? ' via ' + (lr.provider || '') + '/' + lr.upstream_model : '') + '.'
+          : (lr && assess.stale) ? CS.staleNote(lr, assess, bootCtx) +
+              (manual ? ' Manual setup — Gateway form in ' + c.name + '.' : '')
           : manual ? 'Manual setup — Gateway form in ' + c.name + '. Hub never writes its config. Connected only after a real request succeeds.'
           : (auto.detail || '')
       };
