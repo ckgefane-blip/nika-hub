@@ -105,14 +105,16 @@ function classificationDetailFor(client,declared,text,headerVal){
   :prof.classification_default?'client_default':'default';
  // rc.57: object = separated request parts (system/developer/user/
  // assistant/tool definitions/inputs/outputs); string = plain user text.
- // rc.58: redacted decision trace (part/kind/level only, never content)
+ // Redacted decision trace: part/kind/level, stable rule_id, canonical
+ // message/content-block indices and count -- never matched values/content,
  // so a blocked request names exactly which component raised the class.
  let cls,findings=[];
  if(text&&typeof text==='object'){const r=C.classifyRequest(base,text);
   cls=r.classification;findings=r.findings;}
  else{cls=C.effectiveClassification(base,text);
-  findings=C.detectContent(text||'').matches
-   .map(m=>({part:'user',kind:m.kind,level:m.level}));}
+  findings=C.detectContent(text||'').rules
+   .map(f=>({part:'user',kind:f.kind,level:f.level,rule_id:f.rule_id,
+    message_index:null,content_block_index:null,count:f.count}));}
  const floored=W5.raiseClassification(cls,prof.classification_floor);
  return {classification:floored,base:C.normalizeClassification(base)||base,
   base_source,floor:prof.classification_floor||null,
