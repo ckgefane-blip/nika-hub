@@ -378,6 +378,7 @@ function discoveryEligible(client){
   H.modalitiesOf(m).includes('chat')&&!H.chatIncompatible(m)
   &&providerEnabled(m)&&hasUsableKey(m)
   &&ov[m.id]!=='exclude'&&!circuits[m.provider_id]?.benched
+  &&!HUB2.routeBlocked(db,m)
   &&paidAllowed(m,1000,1000));
  if(externalPaused())ms=ms.filter(m=>GW.effectiveClass(m)==='local');
  return filterAllowed(ms,client,1000,1000);}
@@ -562,6 +563,13 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   if(routerMode==='shadow')HUB2.logShadow(db,rid,cands,ordered2.list);
   else cands=ordered2.list;
   if(routerMode==='new'&&exactId&&!fallbackAllowed&&!cands.some(m=>m.id===exactId)){
+   const exactRow=db.prepare('SELECT * FROM models WHERE id=?').get(exactId);
+   if(exactRow&&(H.chatIncompatible(exactRow)||!H.modalitiesOf(exactRow).includes('chat'))){
+    releasePaid(reservation.id);
+    db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','capability_unsatisfiable: non-chat model',Date.now()-started,now(),APP_VERSION,BOOT_ID);
+    return err(res,422,'capability_unsatisfiable',
+     exactId+' is a '+H.modalityOf(exactRow)+' model, not a chat model, so it cannot answer in Claude Desktop chat. Pick NIKA Hub Auto or a chat model; no substitute was used.',
+     {request_id:rid,eligibility:{exact_model:exactId,modality:H.modalityOf(exactRow),classification}});}
    releasePaid(reservation.id);
    db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
    return err(res,403,'exact_model_unavailable',
@@ -569,7 +577,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
     {request_id:rid,eligibility:{approved:stages.approved,excluded:stages.excluded,
      router_rejected:routerRejected,classification,requested_model:b.model,
      exact_model:exactId,paid_ceiling_usd:+setting('paid_ceiling_usd')||0}});}
-  if(routerMode==='new'&&classification==='internal'&&!cands.length&&routerRejected.some(r=>r.reason==='TERMS_NOT_APPROVED')){
+  if(routerMode==='new'&&classification==='internal'&&!cands.length&&routerRejected.length&&routerRejected.every(r=>r.reason==='TERMS_NOT_APPROVED')){
    releasePaid(reservation.id);
    db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
    return err(res,403,'provider_terms_not_approved',
@@ -702,7 +710,13 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
    try{result=await attempt(pool[i]);fallback=i>0;break;}
    catch(e){lastErr=e;if(clientGone)break;
     if(e.auth_error||e.code==='no_usable_key')authDeadProviders.add(pool[i].provider_id);
-    else nonAuthAttempts++;
+    /* rc.62: model/provider-specific failures (429, 404, quota, model
+       incompatible, bucket full) walk to the next candidate without
+       burning the generic attempt budget — Auto must reach a working
+       model ranked behind several failing ones. */
+    else if(![400,402,404,408,409,422,429].includes(e.status)
+      &&!e.quota_exhausted&&!e.model_incompatible
+      &&e.code!=='bucket_full')nonAuthAttempts++;
     if(!e.retryable&&e.code!=='provider_not_configured'&&e.name!=='AbortError')break;}}
  }
  if(clientGone){releasePaid(reservation.id);db.prepare("UPDATE requests SET status='cancelled' WHERE id=?").run(rid);if(!res.writableEnded)res.end();return;}

@@ -53,6 +53,13 @@ CREATE INDEX IF NOT EXISTS hub_leases_status ON hub_leases(status);
 CREATE INDEX IF NOT EXISTS hub_buckets_provider ON hub_quota_buckets(provider_id);
 CREATE INDEX IF NOT EXISTS hub_notif_read ON hub_notifications(read,dismissed);
 `);
+  // rc.62: persist 403 pair-blocks (provider+model entitlement) so a
+  // dead pair leaves Auto and the picker instead of failing every time.
+  try { const cols = db.prepare('PRAGMA table_info(hub_route_state)').all()
+      .map(c => c.name);
+    if (!cols.includes('blocked_until'))
+      db.exec('ALTER TABLE hub_route_state ADD COLUMN blocked_until INTEGER');
+  } catch {}
   // Restart recovery (T17): leases from a previous process are stale.
   // Release their reservations; never double-count quota after a restart.
   const stale = db.prepare("SELECT * FROM hub_leases WHERE status='active'").all();
@@ -331,6 +338,7 @@ function persistFailure(db, model, verdict) {
     const patch = { cooled_until: prev.cooled_until || null,
       exhausted: prev.exhausted || 0, dead: prev.dead || 0,
       suspect: prev.suspect || 0, context_cap: prev.context_cap || null,
+      blocked_until: prev.blocked_until || null,
       last_empty_at: prev.last_empty_at || null };
     if (verdict.code === 'RATE_LIMITED') patch.cooled_until = verdict.resetAt;
     if (verdict.code === 'BUDGET_EXHAUSTED') patch.exhausted = 1;
@@ -339,17 +347,25 @@ function persistFailure(db, model, verdict) {
     if (verdict.code === 'CONTEXT_LOWERED' && Number.isFinite(verdict.contextCap))
       patch.context_cap = verdict.contextCap;
     if (verdict.code === 'EMPTY_RESPONSE') patch.last_empty_at = Date.now();
-    db.prepare(`INSERT INTO hub_route_state(route_id,provider_id,model_id,cooled_until,exhausted,dead,suspect,context_cap,last_empty_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(route_id) DO UPDATE SET
+    if (verdict.code === 'PAIR_BLOCKED') patch.blocked_until = Date.now() + 6 * 3600e3;
+    db.prepare(`INSERT INTO hub_route_state(route_id,provider_id,model_id,cooled_until,exhausted,dead,suspect,context_cap,last_empty_at,blocked_until,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(route_id) DO UPDATE SET
       cooled_until=excluded.cooled_until,exhausted=excluded.exhausted,dead=excluded.dead,
       suspect=excluded.suspect,context_cap=excluded.context_cap,
-      last_empty_at=excluded.last_empty_at,updated_at=excluded.updated_at`)
-      .run(model.id, model.provider_id, model.id, patch.cooled_until, patch.exhausted,
-        patch.dead, patch.suspect, patch.context_cap, patch.last_empty_at, iso());
+      last_empty_at=excluded.last_empty_at,blocked_until=excluded.blocked_until,updated_at=excluded.updated_at`)
+      .run(model.id, model.provider_id, model.upstream_id || model.id, patch.cooled_until, patch.exhausted,
+        patch.dead, patch.suspect, patch.context_cap, patch.last_empty_at,
+        patch.blocked_until, iso());
     if (verdict.code === 'KEY_DEAD' && verdict.keyId)
       db.prepare("UPDATE provider_keys SET cooldown_until=?,cooldown_reason='401 key rejected' WHERE id=?")
         .run(iso(Date.now() + 3600000), verdict.keyId);
   } catch {}
+}
+function routeBlocked(db, model) {
+  try { const r = routeState(db, model.id); if (!r) return false;
+    return !!(r.dead || r.exhausted ||
+      (r.blocked_until && r.blocked_until > Date.now()));
+  } catch { return false; }
 }
 function routerStateFromDb(db) {
   const st = R2.createState();
@@ -361,6 +377,8 @@ function routerStateFromDb(db) {
     if (r.suspect) st.suspect.add(r.route_id);
     if (r.context_cap) st.contextCaps.set(r.route_id, r.context_cap);
     if (r.last_empty_at) st.emptyAt.set(r.route_id, r.last_empty_at);
+    if (r.blocked_until && r.blocked_until > nowMs)
+      st.blockedPairs.add(r.provider_id + '::' + r.model_id);
   }
   return st;
 }
@@ -664,7 +682,7 @@ function diagnose(error, ctx) {
 
 module.exports = { ensureSchema, seedTerms, termsOf, approveTerms, termsList,
   syncBuckets, upsertBucket, bucketsFor, bucketView, bucketLabel, reserve, settle,
-  routeState, recordSpeed, recordOutcome, persistFailure, routerStateFromDb,
+  routeState, routeBlocked, recordSpeed, recordOutcome, persistFailure, routerStateFromDb,
   buildCandidate, order, logShadow, routerMode, notify, notifications,
   markRead, dismiss, plainTitle, startBrain, brainStatus, brainPause, brainEnabled, brainSetEnabled,
   brainEvent, brainOutcome, brainScores, diagnose, R2 };
