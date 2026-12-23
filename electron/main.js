@@ -45,7 +45,7 @@ else{
     setTimeout(()=>{if(win&&!win.isDestroyed())win.loadURL(URL+'/?v='+APP_VERSION);},1000*loadRetries);}});
   win.webContents.on('did-finish-load',()=>{loadRetries=0;});
   win.webContents.on('console-message',(e)=>{try{if(e.level==='error')console.log('page error:',e.message);}catch{}});
-  win.webContents.setWindowOpenHandler(({url})=>{shell.openExternal(url);return{action:'deny'};});
+  win.webContents.setWindowOpenHandler(({url})=>{try{const u=new URL(url);if(u.protocol==='https:'||u.protocol==='http:')shell.openExternal(u.href);}catch{}return{action:'deny'};});
   win.on('close',e=>{saveState();if(!quitting){e.preventDefault();win.hide();}});
   win.on('resize',saveState);win.on('move',saveState);}
 
@@ -72,7 +72,7 @@ else{
   if(fs.existsSync(f)){const im=nativeImage.createFromPath(f);if(!im.isEmpty())return im.resize({width:16,height:16,quality:'best'});}
   return nativeImage.createEmpty();}
  async function checkUpdates(showResult){
-  try{const tok=win?await win.webContents.executeJavaScript('window.__nikaConsoleToken||""').catch(()=>''):'';const r=await (await fetch(URL+'/api/update/check',{headers:{'X-NIKA-Console-Token':tok}})).json();
+  try{const tok=await consoleToken();const r=await (await fetch(URL+'/api/update/check',{headers:{'X-NIKA-Console-Token':tok}})).json();
    console.log('Update check:',r.status);
    if(showResult&&win){const msg=JSON.stringify(r.message||'Update check finished.');
     const dl=r.status==='update_available'&&r.download_url?JSON.stringify(r.download_url):'null';
@@ -82,7 +82,7 @@ else{
    if(showResult&&win)win.webContents.executeJavaScript('alert("Could not check for updates — the Hub core is not answering yet. Try again in a moment.")').catch(()=>{});}}
 
  // ---- rc.59 complete menu actions (real APIs / real UI clicks) ----
- async function consoleToken(){try{return win?await win.webContents.executeJavaScript('window.__nikaConsoleToken||""'):''}catch{return ''}}
+ async function consoleToken(){try{return win?await win.webContents.executeJavaScript('window.__nikaConsoleToken||(document.querySelector(\'meta[name="nika-console-token"]\')||{}).content||""'):''}catch{return ''}}
  async function api(pathname,method,body){
   const tok=await consoleToken();
   const r=await fetch(URL+pathname,{method:method||'GET',

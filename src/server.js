@@ -16,8 +16,10 @@ try{const marker=path.join(DATA,'pending-restore.json');
    fs.renameSync(path.join(DATA,'nika.db'),path.join(DATA,'pre-restore-'+stamp+'.db'));
   for(const s of['-wal','-shm'])try{fs.rmSync(path.join(DATA,'nika.db'+s))}catch{}
   fs.renameSync(path.join(DATA,'pending-restore.db'),path.join(DATA,'nika.db'));
-  if(fs.existsSync(path.join(DATA,'pending-restore-vault.key')))
-   fs.renameSync(path.join(DATA,'pending-restore-vault.key'),path.join(DATA,'vault.key'));
+  if(fs.existsSync(path.join(DATA,'pending-restore-vault.key'))){
+   if(fs.existsSync(path.join(DATA,'vault.key')))
+    fs.renameSync(path.join(DATA,'vault.key'),path.join(DATA,'pre-restore-'+stamp+'-vault.key'));
+   fs.renameSync(path.join(DATA,'pending-restore-vault.key'),path.join(DATA,'vault.key'));}
   fs.rmSync(marker);console.log('Staged backup restore applied on startup');}}catch(e){
   console.log('Staged restore NOT applied:',e.message);}
 const db=openDb(path.join(DATA,'nika.db'));seedCatalog(db);W5.seedSuites(db,id,now);
@@ -505,13 +507,19 @@ function consumeQuota(model,tokens){const pool=poolFor(model.id);
  const after=pool.quota_tokens!==null?Math.max(0,before-tokens):null;
  return {pool_id:pool.id,before,after};}
 async function inference(req,res,b,client,format='chat'){const rid=id();const started=Date.now();
+ const ierr=(_res,code,ecode,msg,extra={})=>{
+  if(format==='messages'){
+   const t=code===401?'authentication_error':code===403?'permission_error':code===429?'rate_limit_error':code===400||code===422?'invalid_request_error':'api_error';
+   return send(_res,code,{type:'error',error:{type:t,code:ecode,message:msg,request_id:extra.request_id||rid,retryable:!!extra.retryable,retry_after:extra.retry_after||null,...(extra.eligibility?{eligibility:extra.eligibility}:{}),...(extra.attempts?{attempts:extra.attempts}:{})}},extra.headers||{});
+  }
+  return err(_res,code,ecode,msg,extra);};
  // Idempotency: same client+key+body replays the stored response, never re-charges
  const idemKey=req.headers['idempotency-key']||b.nika?.idempotency_key;
  const canon=GW.canonRequest(b,format);
  const idemHash=C.hash(JSON.stringify([b.model,canon,b.nika?.classification||null,format]));
  if(idemKey&&!b.stream){const hit=db.prepare('SELECT v FROM response_cache WHERE k=?').get('idem:'+client.client_id+':'+idemKey);
   if(hit){const rec=JSON.parse(hit.v);
-   if(rec.hash!==idemHash)return err(res,409,'idempotency_conflict','Idempotency-Key reused with a different request body',{request_id:rid});
+   if(rec.hash!==idemHash)return ierr(res,409,'idempotency_conflict','Idempotency-Key reused with a different request body',{request_id:rid});
    return send(res,200,rec.out,{'X-NIKA-Request-ID':rec.out.nika?.request_id||rid,'X-NIKA-Idempotent-Replay':'true','X-Routed-Via':rec.out.nika?.provider||''});}}
  const text=JSON.stringify(canon.messages);
  const agentProf=W5.agentProfiles(db)[client.client_id]||{};
@@ -522,9 +530,9 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   C.requestParts(canon),req.headers['x-nika-classification']);
  const classification=classDetail.classification;
  const budgetBlock=W5.budgetCheck(db,client);
- if(budgetBlock)return err(res,429,budgetBlock.code,budgetBlock.message,{request_id:rid,retryable:false});
+ if(budgetBlock)return ierr(res,429,budgetBlock.code,budgetBlock.message,{request_id:rid,retryable:false});
  const profile=(b.model?.startsWith('auto:')||b.model==='claude-hub-auto')?aliasModel(b.model):client.profile;
- if(b.model?.startsWith('auto:')&&!isKnownVirtual(b.model))return err(res,400,'unknown_virtual_model','Unknown virtual model',{request_id:rid});
+ if(b.model?.startsWith('auto:')&&!isKnownVirtual(b.model))return ierr(res,400,'unknown_virtual_model','Unknown virtual model',{request_id:rid});
  const stages=candidateStages(b.model,classification,profile,'chat',
   {tokens_in:Math.ceil(text.length/4),
    tokens_out:b.max_tokens||b.max_output_tokens||512});
@@ -567,12 +575,12 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
    if(exactRow&&(H.chatIncompatible(exactRow)||!H.modalitiesOf(exactRow).includes('chat'))){
     releasePaid(reservation.id);
     db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','capability_unsatisfiable: non-chat model',Date.now()-started,now(),APP_VERSION,BOOT_ID);
-    return err(res,422,'capability_unsatisfiable',
+    return ierr(res,422,'capability_unsatisfiable',
      exactId+' is a '+H.modalityOf(exactRow)+' model, not a chat model, so it cannot answer in Claude Desktop chat. Pick NIKA Hub Auto or a chat model; no substitute was used.',
      {request_id:rid,eligibility:{exact_model:exactId,modality:H.modalityOf(exactRow),classification}});}
    releasePaid(reservation.id);
    db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
-   return err(res,403,'exact_model_unavailable',
+   return ierr(res,403,'exact_model_unavailable',
     'Exact model '+exactId+' is not eligible right now and no substitute was used. Allow fallback (nika.allow_fallback) to route to another model.',
     {request_id:rid,eligibility:{approved:stages.approved,excluded:stages.excluded,
      router_rejected:routerRejected,classification,requested_model:b.model,
@@ -580,7 +588,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   if(routerMode==='new'&&classification==='internal'&&!cands.length&&routerRejected.length&&routerRejected.every(r=>r.reason==='TERMS_NOT_APPROVED')){
    releasePaid(reservation.id);
    db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,error,latency_ms,created_at,hub_version,boot_id) VALUES(?,?,?,?,?,'chat',?,?,?,?,?)").run(rid,client.client_id,b.model,classification,'blocked','blocked: see eligibility in response / Activity',Date.now()-started,now(),APP_VERSION,BOOT_ID);
-   return err(res,403,'provider_terms_not_approved',
+   return ierr(res,403,'provider_terms_not_approved',
     'Internal material only goes to providers you approved for data terms. Approve a provider in Providers, or send this as public.',
     {request_id:rid,eligibility:{router_rejected:routerRejected,classification}});}
  }
@@ -593,7 +601,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
  if(!cands.length){releasePaid(reservation.id);const elig={approved:stages.approved,excluded:stages.excluded,router_rejected:routerRejected,classification,classification_trace:classDetail,requested_model:b.model||null,paid_ceiling_usd:+setting('paid_ceiling_usd')||0};
   db.prepare("UPDATE requests SET status='blocked',error=?,latency_ms=? WHERE id=?").run((C.localOnly(classification)?'classification_blocked':'no_eligible_model')+' | eligibility '+JSON.stringify(elig),Date.now()-started,rid);
   try{db.prepare('INSERT INTO request_attempts VALUES(?,?,?,?,?,?,?,?)').run(id(),rid,null,b.model,'blocked',JSON.stringify(elig).slice(0,900),Date.now()-started,now());}catch{}
-  return err(res,C.localOnly(classification)||externalPaused()?403:503,externalPaused()&&!C.localOnly(classification)?'classification_blocked':C.localOnly(classification)?'classification_blocked':'no_eligible_model',externalPaused()&&!C.localOnly(classification)?'External routing is paused by the owner. Only local models may answer until resumed.':C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local model is available. Fail-closed.':'No eligible approved model. Exclusion reasons are in error.eligibility.excluded (approved='+stages.approved+').',{request_id:rid,eligibility:elig});}
+  return ierr(res,C.localOnly(classification)||externalPaused()?403:503,externalPaused()&&!C.localOnly(classification)?'classification_blocked':C.localOnly(classification)?'classification_blocked':'no_eligible_model',externalPaused()&&!C.localOnly(classification)?'External routing is paused by the owner. Only local models may answer until resumed.':C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local model is available. Fail-closed.':'No eligible approved model. Exclusion reasons are in error.eligibility.excluded (approved='+stages.approved+').',{request_id:rid,eligibility:elig});}
  let messages=canon.messages;
  let compressed=0;
  if(b.nika?.compress||setting('compression')==='1'){const c=C.compressMessages(messages);messages=c.messages;compressed=c.tokens_saved;
@@ -741,13 +749,13 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   const authFails=failedAttempts.filter(f=>f.status===401||f.status===403);
   if(failedAttempts.length&&authFails.length===failedAttempts.length){
    const provs=[...new Set(authFails.map(f=>f.provider))].join(', ');
-   return err(res,502,'provider_auth_failed',
+   return ierr(res,502,'provider_auth_failed',
     'NIKA Hub accepted your Hub token, but provider authentication failed for: '+provs+'. Check that provider key in NIKA Hub → Providers → Manage → Test connection. Attempts: '+trail.map(f=>f.provider+' '+(f.status||'err')).join(', '),
     {request_id:rid,retryable:true,attempts:trail});}
   if(lastErr?.status===429&&failedAttempts.some(f=>f.status===429)){const ra=Math.max(1,+lastErr.retry_after||60);
-   return err(res,429,'quota_exhausted',String(lastErr.message||'Rate limited by provider'),
+   return ierr(res,429,'quota_exhausted',String(lastErr.message||'Rate limited by provider'),
     {request_id:rid,retryable:true,retry_after:ra,attempts:trail,headers:{'Retry-After':String(ra)}});}
-  return err(res,502,'provider_failure',String(lastErr?.message||'All eligible models failed'),{request_id:rid,retryable:true,attempts:trail});}
+  return ierr(res,502,'provider_failure',String(lastErr?.message||'All eligible models failed'),{request_id:rid,retryable:true,attempts:trail});}
  const {m,j}=result;const norm=GW.normalizeResult(j);
  // Truthful fallback: a specific requested chat name answered by a
  // different (mapped auto) model is fallback even on the first attempt.
@@ -776,9 +784,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
  const attribution={request_id:rid,requested_model:b.model,provider:m.provider_id,upstream_model:m.upstream_id,hub_model:m.id,capacity_class:effClass,cost_usd:costUsd,classification,fallback,mapped_to_auto:mappedToAuto,degraded,compressed_tokens:compressed,attempts,session_id:sessionId||null,
   router_mode:routerMode,goal:goalInfo?goalInfo.goal:null,goal_source:goalInfo?goalInfo.source:null,router_lane:m._lane||null,router_score:m._score2??null,exact_model:exactId,fallback_allowed:fallbackAllowed,attempt_trail:[...failedAttempts.map(f=>({model_id:f.model_id,provider:f.provider,status:f.status,result:f.model_incompatible?'model_incompatible':'error',error:f.error})),{model_id:m.id,provider:m.provider_id,status:200,result:'ok'}]};
  const headers={'X-NIKA-Request-ID':rid,'X-NIKA-Requested-Model':b.model,'X-Routed-Via':m.provider_id,'X-NIKA-Upstream-Model':m.upstream_id,'X-NIKA-Fallback':String(fallback),'X-NIKA-Degraded':String(degraded),'X-NIKA-Attempts':String(attempts)};
- if(b.stream){res.writeHead(200,{'Content-Type':'text/event-stream',...headers});
-  res.write(`event: nika.metadata\ndata: ${JSON.stringify(attribution)}\n\n`);
-  if(reasoning)res.write(`event: nika.reasoning\ndata: ${JSON.stringify({reasoning})}\n\n`);
+ if(b.stream){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',...headers});
   if(format==='messages'){
    res.write(`event: message_start\ndata: ${JSON.stringify({type:'message_start',message:{id:'msg-'+rid,type:'message',role:'assistant',model:m.id,content:[],stop_reason:null,usage:{input_tokens:usage.input_tokens,output_tokens:0}}})}\n\n`);
    let bi=0;
@@ -791,8 +797,11 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
     res.write(`event: content_block_delta\ndata: ${JSON.stringify({type:'content_block_delta',index:bi,delta:{type:'input_json_delta',partial_json:tc.function.arguments}})}\n\n`);
     res.write(`event: content_block_stop\ndata: ${JSON.stringify({type:'content_block_stop',index:bi})}\n\n`);bi++;}
    res.write(`event: message_delta\ndata: ${JSON.stringify({type:'message_delta',delta:{stop_reason:toolCalls.length?'tool_use':norm.finish_reason==='length'?'max_tokens':'end_turn'},usage:{output_tokens:usage.output_tokens}})}\n\n`);
-   res.write(`event: message_stop\ndata: ${JSON.stringify({type:'message_stop'})}\n\n`);}
-  else if(format==='responses'){
+   res.write(`event: message_stop\ndata: ${JSON.stringify({type:'message_stop'})}\n\n`);
+   return res.end();}
+  res.write(`event: nika.metadata\ndata: ${JSON.stringify(attribution)}\n\n`);
+  if(reasoning)res.write(`event: nika.reasoning\ndata: ${JSON.stringify({reasoning})}\n\n`);
+  if(format==='responses'){
    for(const chunk of content.match(/.{1,40}/gs)||[])
     res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({type:'response.output_text.delta',delta:chunk})}\n\n`);
    for(const tc of toolCalls){
@@ -862,7 +871,9 @@ route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models',
  const groups={virtual,free:[],limited_time_paid:[],paid:[],local:[]};
  const data=[...virtual];
  for(const m of eligible){
-  const entry=claudeDiscoveryEntry(m);
+  const termsRow=HUB2.termsOf(db,m.provider_id);
+  const termsApproved=!!(termsRow&&termsRow.approved_internal);
+  const entry={...claudeDiscoveryEntry(m),terms_approved_internal:termsApproved,terms_status:termsApproved?'approved':'public_only'};
   (groups[GW.effectiveClass(m)]||groups.paid).push(entry);
   data.push(entry);
   // Claude Desktop picker: recognizably-Claude IDs only. Real Claude
@@ -873,7 +884,9 @@ route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models',
  send(res,200,{object:'list',data,groups,
   has_more:false,first_id:data[0]?.id||null,last_id:data[data.length-1]?.id||null,
   claude_discovery:{eligible_models:eligible.length,
+   internal_approved_models:eligible.filter(m=>{const t=HUB2.termsOf(db,m.provider_id);return !!(t&&t.approved_internal);}).length,
    picker_entries:data.filter(d=>recognizablyClaude(d.id)).length,
+   terms_note:'Models with terms_status="public_only" accept public traffic only; approve provider data terms under Providers → Manage for internal traffic.',
    note:'Claude Desktop shows recognizably-Claude IDs only; claude-hub-* aliases carry truthful display names and resolve to the exact model.'},
   empty_message:eligible.length?null:(approvedModels().length
    ?'No approved model is currently eligible (check provider keys, paid ceiling and owner exclusions in NIKA Hub).'
@@ -1182,7 +1195,7 @@ route('POST','/api/brain/enabled',async(req,res)=>{const b=await body(req);
  send(res,200,{ok:true,brain:HUB2.brainSetEnabled(db,enabled)});});
 route('POST','/api/restart',async(req,res)=>{audit('owner','gateway.restart','');
  send(res,200,{ok:true,message:'Gateway restarting — reload in a few seconds'});
- setTimeout(()=>{try{const port=startInfo&&startInfo.port;server.close(()=>start(port));}catch(e){console.log('restart',e.message);}},300);});
+ setTimeout(()=>{try{const port=startInfo&&startInfo.port;server.close(()=>start(port));if(typeof server.closeAllConnections==='function')setTimeout(()=>{try{server.closeAllConnections();}catch{}},250);}catch(e){console.log('restart',e.message);}},300);});
 route('POST','/api/brain/cycle',async(req,res)=>{
  HUB2.brainEvent({type:'manual'});send(res,200,{ok:true,brain:HUB2.brainStatus(db)});});
 route('GET','/api/notifications',(req,res)=>{HUB2.syncPendingApprovals(db);const list=HUB2.notifications(db,50);
@@ -1674,15 +1687,22 @@ route('GET','/api/diagnostics/bundle',(req,res)=>{
   note:'Scrubbed support bundle: no provider keys, tokens, vault material, avatar or request bodies.'};
  res.writeHead(200,{'Content-Type':'application/json','Content-Disposition':'attachment; filename="nika-diagnostics.json"',...W5.HEADERS});
  res.end(JSON.stringify(bundle,null,2));});
+function decryptBackup(buf,pass){
+ const isV3=buf.length>48&&buf.subarray(0,4).toString('ascii')==='NKB3';
+ const salt=isV3?buf.subarray(4,20):'nika-salt';
+ const iv=isV3?buf.subarray(20,32):buf.subarray(0,12);
+ const tag=isV3?buf.subarray(32,48):buf.subarray(12,28);
+ const data=isV3?buf.subarray(48):buf.subarray(28);
+ const key=crypto.scryptSync(pass,salt,32);
+ const d=crypto.createDecipheriv('aes-256-gcm',key,iv);d.setAuthTag(tag);
+ return Buffer.concat([d.update(data),d.final()]);}
 route('POST','/api/backup/verify',async(req,res)=>{const b=await body(req);
  const file=path.basename(String(b.file||''));
  if(!file.startsWith('backup-')||!file.endsWith('.enc'))return err(res,400,'bad_file','Choose a Hub backup file');
  const full=path.join(DATA,file);if(!fs.existsSync(full))return err(res,404,'not_found','Backup file');
  if(!b.passphrase)return err(res,400,'passphrase_required','Passphrase required to verify');
- try{const buf=fs.readFileSync(full);const iv=buf.subarray(0,12),tag=buf.subarray(12,28),data=buf.subarray(28);
-  const key=crypto.scryptSync(b.passphrase,'nika-salt',32);
-  const d=crypto.createDecipheriv('aes-256-gcm',key,iv);d.setAuthTag(tag);
-  const plain=Buffer.concat([d.update(data),d.final()]).toString('utf8');
+ try{const buf=fs.readFileSync(full);
+  const plain=decryptBackup(buf,b.passphrase).toString('utf8');
   const bundle=JSON.parse(plain);
   const meta=backupMeta();meta[file]={...(meta[file]||{}),verified_at:now(),created_at:bundle.created_at||meta[file]?.created_at||null};
   db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('backup_meta',JSON.stringify(meta));
@@ -1697,10 +1717,7 @@ route('POST','/api/backup/restore',async(req,res)=>{const b=await body(req);
  if(!b.passphrase)return err(res,400,'passphrase_required','Passphrase required');
  if(b.confirm!=='RESTORE')return err(res,409,'confirm_required','Type RESTORE to stage this restore. Live data is untouched until restart.');
  try{const buf=fs.readFileSync(full);
-  const key=crypto.scryptSync(b.passphrase,'nika-salt',32);
-  const d=crypto.createDecipheriv('aes-256-gcm',key,buf.subarray(0,12));
-  d.setAuthTag(buf.subarray(12,28));
-  const plain=Buffer.concat([d.update(buf.subarray(28)),d.final()]);
+  const plain=decryptBackup(buf,b.passphrase);
   const bundle=JSON.parse(plain.toString('utf8'));
   if(bundle.format!=='nika-backup'||bundle.version!==2)
    return err(res,400,'unsupported_backup','Only v2 Hub backups can be staged from the console; use the stopped-Hub CLI for legacy files.');
@@ -1780,9 +1797,10 @@ route('POST','/api/backup',async(req,res)=>{const b=await body(req);const pass=b
  const bundle=JSON.stringify({format:'nika-backup',version:2,created_at:now(),
   db:fs.readFileSync(path.join(DATA,'nika.db')).toString('base64'),
   vault_key:fs.readFileSync(path.join(DATA,'vault.key'),'utf8')});
- const key=crypto.scryptSync(pass,'nika-salt',32);const iv=crypto.randomBytes(12);
+ const salt=crypto.randomBytes(16);
+ const key=crypto.scryptSync(pass,salt,32);const iv=crypto.randomBytes(12);
  const c=crypto.createCipheriv('aes-256-gcm',key,iv);const e=Buffer.concat([c.update(bundle,'utf8'),c.final()]);
- const out=path.join(DATA,'backup-'+Date.now()+'.enc');fs.writeFileSync(out,Buffer.concat([iv,c.getAuthTag(),e]));
+ const out=path.join(DATA,'backup-'+Date.now()+'.enc');fs.writeFileSync(out,Buffer.concat([Buffer.from('NKB3'),salt,iv,c.getAuthTag(),e]),{mode:0o600});
  db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('last_backup',now());
  const meta=backupMeta();meta[path.basename(out)]={type:b.type==='Scheduled'?'Scheduled':'Manual',created_at:now(),verified_at:null};
  db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('backup_meta',JSON.stringify(meta));
@@ -2234,14 +2252,21 @@ route('POST','/api/clients/:id/status/refresh',async(req,res,p)=>{await body(req
 route('GET','/api/clients/detect',(req,res)=>send(res,200,{clients:AC.statusList(db,clientStateOpts()),
  auto_configure:AC.autoEnabled(db),
  note:'Hub auto-detects clients on launch and shows them Detected — not Connected. Choose any approved provider/model (free, limited-time, paid within ceiling, or local — no client is tied to one provider) -> get its API key -> paste key -> Connect & test -> discover -> Add model -> only then Connected (config written backup-first, verified, rollback on failure).'}));
-function enrichClients(list){return list.map(c=>{
+function enrichClients(list){
+ const bootCtx={version:APP_VERSION,bootId:BOOT_ID,bootAt:BOOT_AT};
+ return list.map(c=>{
  const tr=db.prepare('SELECT COUNT(*)n,MAX(created_at)last FROM requests WHERE client_id=?').get(c.id);
+ const lr=db.prepare('SELECT id,status,created_at,hub_version,boot_id FROM requests WHERE client_id=? ORDER BY created_at DESC LIMIT 1').get(c.id)||null;
+ let cleared=null;try{cleared=JSON.parse(setting('client_status_cleared_'+c.id)||'null')}catch{}
+ const assess=CS.assessLastRequest(lr,{...bootCtx,clearedRequestId:cleared&&cleared.request_id});
+ const verified=!!(assess.current&&lr&&(lr.status==='ok'||lr.status==='cached'));
  let backupAt=null;
  if(c.backup_path&&fs.existsSync(c.backup_path))
   try{backupAt=fs.statSync(c.backup_path).mtime.toISOString()}catch{}
  return{...c,configured:c.status==='connected'||!!c.config_points_hub,
   hub_verified:c.status==='connected',
-  traffic_verified:(tr?.n||0)>0,request_count:tr?.n||0,
+  traffic_verified:verified,request_count:tr?.n||0,
+  last_request_status:lr?.status||null,last_request_current:!!assess.current,
   last_request_at:tr?.last||null,backup_created_at:backupAt,
   rollback_available:!!(c.backup_path&&c.backup_exists)};});}
 route('GET','/api/clients/auto',(req,res)=>{const st=(()=>{try{return JSON.parse(setting('auto_clients_state')||'{}')}catch{return{}}})();
@@ -3312,7 +3337,7 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
   if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':u.pathname.endsWith('.ico')?'image/x-icon':'image/png',...W5.HEADERS,'Cache-Control':'public, max-age=86400'});return res.end(req.method==='HEAD'?undefined:fs.readFileSync(f));}
   res.writeHead(404);return res.end();}
  if(/^\/(?:provider-logos|client-logos)\/[a-z0-9-]+\.ico$/.test(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/x-icon','Cache-Control':'no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
- if(['/logo-dark.png','/logo-light.png','/jael-ai-logo-light.png','/jael-ai-logo-dark.png','/app-icon.png'].includes(u.pathname)){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(path.join(__dirname,'..','public',u.pathname.slice(1))));}
+ if(['/logo-dark.png','/logo-light.png','/jael-ai-logo-light.png','/jael-ai-logo-dark.png','/app-icon.png'].includes(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
  err(res,404,'not_found','Not found');});
 let startInfo=null;
 function publishEndpoint(info){

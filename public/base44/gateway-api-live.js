@@ -557,7 +557,10 @@ window.NikaGateway = (function(){
 
     /* ---- clients ---- */
     if(act==='client-connect'){stop();
-      if(id==='claude-desktop'){location.hash='#/guide';notice('Claude Desktop manual setup steps are in the User guide');return;}
+      if(id==='claude-desktop'){
+        var setupBtn=document.querySelector('[data-act="client-setup"][data-id="'+id+'"]');
+        if(setupBtn){bypass=true;setupBtn.click();bypass=false;return;}
+        location.hash='#/guide';notice('Claude Desktop manual setup steps are in the User guide');return;}
       G.connectClient({clientId:id})
         .then(function(r){done(r.client.state==='connected'
           ?'Connected — verified by the Hub'
@@ -566,10 +569,17 @@ window.NikaGateway = (function(){
     if(act==='client-disconnect'){stop();G.disconnectClient({clientId:id})
       .then(function(){done('Disconnected — original restored');}).catch(fail);return;}
     if(act==='client-token-create'){stop();
+      var clMeta=((live().clients||[]).filter(function(x){return x.id===id;})[0])||{};
+      var elCheck=document.getElementById('setupToken');
+      if(((clMeta.tokenCount||0)>0||(elCheck&&elCheck.value))&&!window.confirm('Creating a new token will IMMEDIATELY revoke the previous token for '+(clMeta.name||id)+'. Any app using the old token will get 401 until you paste the new one. Continue?'))return;
       G.createClientToken({clientId:id}).then(function(r){
         var el=document.getElementById('setupToken');
         if(el){el.value=r.token;el.focus();el.select();}
-        notice('Token created — copy it now, it is shown once');
+        clMeta.tokenCount=1;clMeta.token=r.masked||'nik_••••'+String(r.token).slice(-4);
+        window.__nikaClientTokenDirty=true;
+        var cardBtn=document.querySelector('[data-act="client-token"][data-id="'+id+'"]');
+        if(cardBtn)cardBtn.textContent='Revoke token';
+        notice('Token created — copy it now, it is shown once. Closing this dialog refreshes the card.');
       }).catch(fail);return;}
     if(act==='client-token-copy'){stop();
       var tokEl=document.getElementById('setupToken');
@@ -581,14 +591,37 @@ window.NikaGateway = (function(){
           tokEl.focus();tokEl.select();try{document.execCommand('copy');}catch(e){}copied();});
       else{tokEl.focus();tokEl.select();try{document.execCommand('copy');}catch(e){}copied();}
       return;}
+    if(act==='close-modal'){
+      if(window.__nikaClientTokenDirty){window.__nikaClientTokenDirty=false;setTimeout(function(){location.reload();},120);}
+      return;}
     if(act==='client-token'){stop();
       var hasToken=t.textContent.indexOf('Revoke')>-1;
-      (hasToken?G.revokeClientToken({clientId:id})
-        :G.createClientToken({clientId:id}).then(function(r){
-          if(navigator.clipboard&&navigator.clipboard.writeText)
-            navigator.clipboard.writeText(r.token).catch(function(){});
-          notice('Token created and copied (shown once): '+r.token);}))
-        .then(function(){if(hasToken)done('Token revoked');}).catch(fail);return;}
+      if(hasToken){G.revokeClientToken({clientId:id}).then(function(){done('Token revoked');}).catch(fail);return;}
+      var clMeta2=((live().clients||[]).filter(function(x){return x.id===id;})[0])||{};
+      if((clMeta2.tokenCount||0)>0&&!window.confirm('Creating a new token will IMMEDIATELY revoke the previous token for '+(clMeta2.name||id)+'. Continue?'))return;
+      G.createClientToken({clientId:id}).then(function(r){
+        clMeta2.tokenCount=1;clMeta2.token=r.masked||'nik_••••'+String(r.token).slice(-4);
+        t.textContent='Revoke token';
+        window.__nikaClientTokenDirty=true;
+        var oldP=document.getElementById('nika-token-once');if(oldP)oldP.remove();
+        var p=document.createElement('div');p.id='nika-token-once';
+        p.style.cssText='position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+        var box=document.createElement('div');
+        box.style.cssText='background:var(--surface,#fff);color:var(--ink,#111);border:1px solid var(--line,#ddd);border-radius:14px;padding:20px;max-width:520px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.3)';
+        box.innerHTML='<div style="font-weight:700;font-size:15px;margin-bottom:6px">Hub token created (shown once)</div>'+
+          '<div style="font-size:12.5px;color:var(--muted,#555);margin-bottom:12px">Copy this token now and paste it into the client. Old tokens for this client are revoked immediately.</div>';
+        var inp=document.createElement('input');inp.readOnly=true;inp.value=r.token;
+        inp.style.cssText='width:100%;padding:9px 10px;border:1px solid var(--line,#ccc);border-radius:8px;font-family:monospace;font-size:12px;margin-bottom:12px;box-sizing:border-box';
+        var actsRow=document.createElement('div');actsRow.style.cssText='display:flex;gap:8px;justify-content:flex-end';
+        var copyB=document.createElement('button');copyB.className='btn btn-primary';copyB.textContent='Copy token';
+        copyB.onclick=function(){if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(r.token).catch(function(){});inp.focus();inp.select();try{document.execCommand('copy');}catch(e){}notice('Token copied');};
+        var closeB=document.createElement('button');closeB.className='btn';closeB.textContent='Done';
+        closeB.onclick=function(){p.remove();window.__nikaClientTokenDirty=false;location.reload();};
+        actsRow.appendChild(copyB);actsRow.appendChild(closeB);
+        box.appendChild(inp);box.appendChild(actsRow);p.appendChild(box);document.body.appendChild(p);
+        inp.focus();inp.select();
+        notice('Token created — copy it now, then click Done');
+      }).catch(fail);return;}
     if(act==='client-create'){stop();
       var clName=field('#clName');
       var kindEl=document.querySelector('[data-act="client-field"][data-key="kind"]');

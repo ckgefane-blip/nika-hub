@@ -1,5 +1,5 @@
 import './console-auth.mjs';
-import http from 'http';import fs from 'fs';import {spawn} from 'child_process';
+import http from 'http';import fs from 'fs';import os from 'os';import path from 'path';import {fileURLToPath} from 'url';import {spawn} from 'child_process';
 let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log(c?'PASS':'FAIL',n)};
 const mock=http.createServer((req,res)=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{
  let b={};try{b=JSON.parse(d||'{}')}catch{}
@@ -9,11 +9,12 @@ const mock=http.createServer((req,res)=>{let d='';req.on('data',c=>d+=c);req.on(
  const reply=()=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:{content:'OK from '+b.model}}],usage:{prompt_tokens:3,completion_tokens:3,total_tokens:6}}))};
  if(b.model==='slow-1')setTimeout(reply,700);else if(b.model==='glacial-1')setTimeout(reply,2500);else reply();});});
 await new Promise(r=>mock.listen(0,'127.0.0.1',r));const mp=mock.address().port;
-fs.rmSync('/tmp/nika-test',{recursive:true,force:true});
-const env={...process.env,PORT:'18317',NIKA_DATA:'/tmp/nika-test'};
-const srv=spawn('node',['src/server.js'],{cwd:new URL('..',import.meta.url).pathname,env,stdio:'pipe'});
+const testData=path.join(os.tmpdir(),'nika-test');
+fs.rmSync(testData,{recursive:true,force:true});
+const env={...process.env,PORT:'18317',NIKA_DATA:testData};
+const srv=spawn(process.execPath,['src/server.js'],{cwd:path.join(path.dirname(fileURLToPath(import.meta.url)),'..'),env,stdio:'pipe'});
 await new Promise(r=>setTimeout(r,800));
-const B='http://127.0.0.1:18317';const token=fs.readFileSync('/tmp/nika-test/jael-ai-token.txt','utf8');
+const B='http://127.0.0.1:18317';const token=fs.readFileSync(path.join(testData,'jael-ai-token.txt'),'utf8');
 const j=async(p,o={})=>{const r=await fetch(B+p,o);return{r,j:await r.json().catch(()=>({}))}};
 const H={Authorization:'Bearer '+token,'Content-Type':'application/json'};
 ok('healthz',(await j('/healthz')).j.status==='ok');
@@ -95,7 +96,7 @@ await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'mock/emb
 let emb=await j('/v1/embeddings',{method:'POST',headers:H,body:JSON.stringify({model:'mock/emb-1',input:'hello',nika:{classification:'public'}})});
 ok('embeddings upstream',emb.j.data[0].embedding.length===3&&emb.j.nika.provider==='mock');
 let emb2=await j('/v1/embeddings',{method:'POST',headers:H,body:JSON.stringify({model:'auto:free-first',input:'secret',nika:{classification:'confidential'}})});
-ok('embeddings confidential fail-closed, no fake local-hash',emb2.r.status===403&&emb2.j.error?.code==='local_only_unavailable'&&!emb2.j.data);
+ok('embeddings confidential fail-closed, no fake local-hash',emb2.r.status===403&&emb2.j.error?.code==='classification_blocked'&&!emb2.j.data);
 // fusion
 let fus=await j('/nika/v1/fusion',{method:'POST',headers:H,body:JSON.stringify({messages:[{role:'user',content:'fuse'}],nika:{classification:'public'}})});
 ok('fusion multi-model attribution',fus.j.nika?.fusion&&fus.j.nika.answers.length>=2);

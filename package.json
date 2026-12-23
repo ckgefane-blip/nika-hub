@@ -1,6 +1,6 @@
 {
   "name": "nika-ai-hub",
-  "version": "1.0.0-rc.62",
+  "version": "1.0.0-rc.63",
   "private": true,
   "description": "NIKA Hub \u2014 private gateway for Jael",
   "main": "electron/main.js",
@@ -16,6 +16,8 @@
   "copyright": "Copyright (C) OTSI Ltd",
   "scripts": {
     "test": "node tests/rc49.test.mjs",
+    "test:rc63": "node tests/rc63.test.mjs",
+    "test:static": "node tests/rc63.test.mjs --static",
     "start": "node src/cli.js serve"
   }
 }

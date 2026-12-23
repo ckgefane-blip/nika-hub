@@ -2,9 +2,9 @@
    persists and leaves picker/Auto; exact non-chat (Lyria) is 422. */
 import http from 'node:http'; import fs from 'node:fs'; import os from 'node:os';
 import path from 'node:path'; import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module'; import assert from 'node:assert';
+import { createRequire } from 'node:module'; import assert from 'node:assert'; import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
-const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { openDb } = require(path.join(ROOT, 'src/db.js'));
 const C = require(path.join(ROOT, 'src/core.js'));
 const HUB2 = require(path.join(ROOT, 'src/hub2.js'));
@@ -12,7 +12,7 @@ let pass = 0, fail = 0;
 async function t(n, fn) { try { await fn(); pass++; console.log('PASS', n); }
   catch (e) { fail++; console.log('FAIL', n, '-', e.message); } }
 await t('version rc62', () => assert.equal(JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '1.0.0-rc.62'));
+  fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version, '1.0.0-rc.63'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nika62-'));
 const data = path.join(tmp, 'data'); fs.mkdirSync(data, { recursive: true });
