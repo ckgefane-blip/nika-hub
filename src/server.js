@@ -3507,10 +3507,10 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
     Cache-busted by ?v=<version> in the head links. */
  if(u.pathname==='/favicon.ico'||u.pathname==='/favicon.png'||u.pathname==='/apple-touch-icon.png'){
   const f=path.join(__dirname,'..','public',u.pathname.slice(1));
-  if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':u.pathname.endsWith('.ico')?'image/x-icon':'image/png',...W5.HEADERS,'Cache-Control':'public, max-age=86400'});return res.end(req.method==='HEAD'?undefined:fs.readFileSync(f));}
+  if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':u.pathname.endsWith('.ico')?'image/x-icon':'image/png',...W5.HEADERS,'Cache-Control':'no-store, no-cache, must-revalidate'});return res.end(req.method==='HEAD'?undefined:fs.readFileSync(f));}
   res.writeHead(404);return res.end();}
- if(/^\/(?:provider-logos|client-logos)\/[a-z0-9-]+\.ico$/.test(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/x-icon','Cache-Control':'no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
- if(['/logo-dark.png','/logo-light.png','/jael-ai-logo-light.png','/jael-ai-logo-dark.png','/app-icon.png'].includes(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
+ if(/^\/(?:provider-logos|client-logos)\/[a-z0-9-]+\.ico$/.test(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/x-icon','Cache-Control':'no-store, no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
+ if(['/logo-dark.png','/logo-light.png','/jael-ai-logo-light.png','/jael-ai-logo-dark.png','/app-icon.png'].includes(u.pathname)){const f=path.join(__dirname,'..','public',u.pathname.slice(1));if(fs.existsSync(f)){res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store, no-cache, must-revalidate',...W5.HEADERS});return res.end(fs.readFileSync(f));}res.writeHead(404);return res.end();}
  err(res,404,'not_found','Not found');});
 let startInfo=null;
 function publishEndpoint(info){

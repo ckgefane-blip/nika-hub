@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.69"
+!define APPVERSION "1.0.0-rc.70"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 370596
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.69"
-VIFileVersion "1.0.0.69"
+VIProductVersion "1.0.0.70"
+VIFileVersion "1.0.0.70"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -424,6 +424,11 @@ Section "Install"
   CreateDirectory "$SMPROGRAMS\NIKA Hub"
   CreateShortcut "$SMPROGRAMS\NIKA Hub\NIKA Hub.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}"
   CreateShortcut "$SMPROGRAMS\NIKA Hub\Uninstall.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${EXENAME}"
+  ; rc.70: refresh Windows shell/icon cache so a stale duplicate/old
+  ; logo cannot survive the upgrade (hidden, best-effort).
+  nsExec::ExecToStack '"$SYSDIR\ie4uinit.exe" -show'
+  Pop $0
+  Pop $2
   ; In-app update runs Setup silently (/S), which skips the finish page
   ; and its "Start now" checkbox — so a silent install must relaunch the
   ; Hub itself, or the App closes for the update and never reopens.

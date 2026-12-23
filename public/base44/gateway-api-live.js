@@ -509,6 +509,13 @@ window.NikaGateway = (function(){
       }).catch(fail);
       return;
     }
+    if(act==='disc-bulk'){stop();
+      var mode=t.dataset.mode||'recommended';
+      if(mode==='all'&&!window.confirm('Add every waiting model? This may include limited-time or paid models. Your $0 ceiling still prevents paid use unless you raise it.'))return;
+      t.disabled=true;notice('Adding models ('+mode+')…');
+      api('POST','/api/proposals/bulk',{action:'add',mode:mode,confirm_large:true})
+        .then(function(r){done((r.done||0)+' added, '+(r.failed||0)+' failed, '+(r.remaining||0)+' still waiting');})
+        .catch(function(e){t.disabled=false;fail(e);});return;}
     if(act==='disc-add'){stop();api('POST','/api/proposals/'+encodeURIComponent(id)+'/add',{})
       .then(function(){done('Model added');}).catch(fail);return;}
     if(act==='disc-dismiss'){stop();api('POST','/api/proposals/'+encodeURIComponent(id)+'/dismiss',{})

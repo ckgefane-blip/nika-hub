@@ -116,8 +116,12 @@
     return '<div class="card" style="margin-bottom:18px">'+
       '<div class="card-head"><div><div class="card-title">Discovery</div>'+
         '<div class="card-sub">Models your providers added since the last check</div></div>'+
-        '<div style="display:flex;align-items:center;gap:8px">'+
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">'+
           '<span class="chip">Live data</span>'+
+          (list.length ?
+            '<button class="btn btn-sm btn-primary" data-act="disc-bulk" data-mode="recommended">Add all recommended</button>'+
+            '<button class="btn btn-sm" data-act="disc-bulk" data-mode="free">Add all free</button>'+
+            '<button class="btn btn-sm" data-act="disc-bulk" data-mode="all">Add all ('+list.length+')</button>' : '')+
           '<button class="btn btn-sm" data-act="disc-check"'+(M.checking?' disabled':'')+'>'+
             icon('refresh',14)+(M.checking?'Checking…':'Check for new models')+'</button>'+
         '</div></div>'+body+'</div>';
