@@ -245,18 +245,18 @@ function transform(def,text,base,token){
  const f=def.format;
  if(f==='manual')throw Object.assign(new Error(def.manual),{manual:true});
  if(f==='codex-toml'){
-  let s=text.replace(/# >>> NIKA AI HUB \(managed\)[\s\S]*?# <<< NIKA AI HUB \(managed\)\n?/g,'');
+  let s=text.replace(/# >>> NIKA Hub \(managed\)[\s\S]*?# <<< NIKA Hub \(managed\)\n?/g,'');
   const lines=s.split('\n');let inTable=false;const kept=[];
   for(const ln of lines){if(/^\s*\[/.test(ln))inTable=true;
    if(!inTable&&/^\s*(model|model_provider)\s*=/.test(ln))continue;kept.push(ln);}
   s=kept.join('\n').replace(/\n{3,}/g,'\n\n');
-  const head=`# >>> NIKA AI HUB (managed) — remove this block + the two keys below to disconnect\nmodel = "${MODEL}"\nmodel_provider = "nika-hub"\n# <<< NIKA AI HUB (managed)\n`;
-  const block=`\n# >>> NIKA AI HUB (managed)\n[model_providers.nika-hub]\nname = "NIKA AI HUB"\nbase_url = "${base}/v1"\nexperimental_bearer_token = "${token}"\nwire_api = "responses"\n# <<< NIKA AI HUB (managed)\n`;
+  const head=`# >>> NIKA Hub (managed) — remove this block + the two keys below to disconnect\nmodel = "${MODEL}"\nmodel_provider = "nika-hub"\n# <<< NIKA Hub (managed)\n`;
+  const block=`\n# >>> NIKA Hub (managed)\n[model_providers.nika-hub]\nname = "NIKA Hub"\nbase_url = "${base}/v1"\nexperimental_bearer_token = "${token}"\nwire_api = "responses"\n# <<< NIKA Hub (managed)\n`;
   return head+s.replace(/^\n+/,'')+block;}
  if(f==='aider-yaml'){
-  let s=text.replace(/# >>> NIKA AI HUB \(managed\)[\s\S]*?# <<< NIKA AI HUB \(managed\)\n?/g,'');
+  let s=text.replace(/# >>> NIKA Hub \(managed\)[\s\S]*?# <<< NIKA Hub \(managed\)\n?/g,'');
   s=s.split('\n').filter(ln=>!/^(openai-api-base|openai-api-key|model)\s*:/.test(ln)).join('\n');
-  return s.replace(/\n*$/,'\n')+`# >>> NIKA AI HUB (managed)\nopenai-api-base: ${base}/v1\nopenai-api-key: ${token}\nmodel: openai/${MODEL}\n# <<< NIKA AI HUB (managed)\n`;}
+  return s.replace(/\n*$/,'\n')+`# >>> NIKA Hub (managed)\nopenai-api-base: ${base}/v1\nopenai-api-key: ${token}\nmodel: openai/${MODEL}\n# <<< NIKA Hub (managed)\n`;}
  const j=parseJson(text);
  if(typeof j!=='object'||Array.isArray(j))throw Object.assign(new Error('config root is not a JSON object — Hub will not overwrite it'),{manual:true});
  if(f==='claude-settings'){j.env={...(j.env||{}),ANTHROPIC_BASE_URL:base,ANTHROPIC_AUTH_TOKEN:token,ANTHROPIC_MODEL:MODEL};}
@@ -265,12 +265,12 @@ function transform(def,text,base,token){
  else if(f==='mcp-serverurl'){j.mcpServers={...(j.mcpServers||{}),'nika-hub':mcpEntry(base,token,'serverurl')};}
  else if(f==='vscode-mcp'){j.servers={...(j.servers||{}),'nika-hub':{type:'http',url:base+'/mcp',headers:{Authorization:'Bearer '+token}}};}
  else if(f==='opencode'){j.$schema=j.$schema||'https://opencode.ai/config.json';
-  j.provider={...(j.provider||{}),'nika-hub':{npm:'@ai-sdk/openai-compatible',name:'NIKA AI HUB',
+  j.provider={...(j.provider||{}),'nika-hub':{npm:'@ai-sdk/openai-compatible',name:'NIKA Hub',
    options:{baseURL:base+'/v1',apiKey:token},
    models:{[MODEL]:{name:'NIKA Auto · Free first'},'auto:best':{name:'NIKA Auto · Best'},'auto:private':{name:'NIKA Auto · Private (local)'}}}};
   j.model='nika-hub/'+MODEL;}
- else if(f==='continue'){const models=Array.isArray(j.models)?j.models.filter(m=>m&&m.title!=='NIKA AI HUB'):[];
-  models.unshift({title:'NIKA AI HUB',provider:'openai',model:MODEL,apiBase:base+'/v1',apiKey:token});
+ else if(f==='continue'){const models=Array.isArray(j.models)?j.models.filter(m=>m&&m.title!=='NIKA Hub'):[];
+  models.unshift({title:'NIKA Hub',provider:'openai',model:MODEL,apiBase:base+'/v1',apiKey:token});
   j.models=models;}
  else if(f==='zed'){j.language_models={...(j.language_models||{}),
    openai:{...((j.language_models||{}).openai||{}),api_url:base+'/v1',
@@ -302,7 +302,7 @@ function backupOnce(target){
  if(fs.existsSync(bak)||fs.existsSync(absent))return fs.existsSync(bak)?bak:null;
  if(fs.existsSync(target)){fs.copyFileSync(target,bak);return bak;}
  fs.mkdirSync(path.dirname(target),{recursive:true});
- fs.writeFileSync(absent,'Config file did not exist before NIKA AI HUB auto-configuration. Rollback deletes the created file.\n');
+ fs.writeFileSync(absent,'Config file did not exist before NIKA Hub auto-configuration. Rollback deletes the created file.\n');
  return null;}
 function rollbackFile(target){const bak=target+'.nika-backup',absent=target+'.nika-backup.absent';
  if(fs.existsSync(bak)){fs.copyFileSync(bak,target);return {restored:bak};}

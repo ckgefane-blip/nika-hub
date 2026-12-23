@@ -12,7 +12,7 @@ function probeHub(port,timeoutMs=1200){
   const req=http.get({host:'127.0.0.1',port,path:'/nika/v1/runtime',timeout:timeoutMs},res=>{
    let d='';res.on('data',c=>{d+=c;if(d.length>65536)req.destroy();});
    res.on('end',()=>{try{const j=JSON.parse(d);
-     if(j&&j.app==='NIKA AI HUB')return resolve({isHub:true,version:j.version||'unknown',port:j.port||port,instance_id:j.instance_id||null});
+     if(j&&j.app==='NIKA Hub')return resolve({isHub:true,version:j.version||'unknown',port:j.port||port,instance_id:j.instance_id||null});
     }catch{}
     resolve({isHub:false});});});
   req.on('timeout',()=>{req.destroy();resolve({isHub:false,unresponsive:true});});

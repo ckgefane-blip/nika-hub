@@ -918,7 +918,7 @@ window.NikaGateway = (function(){
         return api('POST','/api/backup/restore',
           {file:file,passphrase:pass2,confirm:'RESTORE'});
       }).then(function(r){
-        if(r) notice(r.note||'Restore staged — restart NIKA AI HUB to apply it');
+        if(r) notice(r.note||'Restore staged — restart NIKA Hub to apply it');
       }).catch(fail);return;}
     if(act==='remove-all-confirm'){stop();
       if(!window.confirm('Full reset: remove providers, models, rules, clients and settings?'))return;
@@ -1045,7 +1045,7 @@ window.NikaGateway = (function(){
     var ver=(window.__nikaLive&&window.__nikaLive.version)||'';
     var note=document.createElement('div');note.id='nikaUpdateNote';note.className='note';
     if(avail){
-      note.innerHTML='<span class="note-ico" style="background:transparent"><img src="/app-icon.png?v='+escHtml(ver)+'" alt="NIKA AI Hub" width="26" height="26" style="width:26px;height:26px;object-fit:contain;display:block"></span>'+
+      note.innerHTML='<span class="note-ico" style="background:transparent"><img src="/app-icon.png?v='+escHtml(ver)+'" alt="NIKA Hub" width="26" height="26" style="width:26px;height:26px;object-fit:contain;display:block"></span>'+
         '<span style="min-width:0">'+'<span class="note-t" style="display:block">Update available: '+escHtml(updateState.latest)+'</span>'+
         '<span class="note-d" style="display:block">You have '+escHtml(updateState.current)+
         '. One click downloads, verifies and installs over this version — data, keys and settings preserved.</span>'+
@@ -1053,7 +1053,7 @@ window.NikaGateway = (function(){
         (updateBusy?'Updating…':'Update now')+'</button>'+
         '<button class="btn btn-sm" data-act="update-dismiss" data-version="'+escHtml(updateState.latest)+'">Dismiss</button></span>'+updateBarHtml()+'</span>';
     }else{
-      note.innerHTML='<span class="note-ico" style="background:transparent"><img src="/app-icon.png?v='+escHtml(ver)+'" alt="NIKA AI Hub" width="26" height="26" style="width:26px;height:26px;object-fit:contain;display:block"></span>'+
+      note.innerHTML='<span class="note-ico" style="background:transparent"><img src="/app-icon.png?v='+escHtml(ver)+'" alt="NIKA Hub" width="26" height="26" style="width:26px;height:26px;object-fit:contain;display:block"></span>'+
         '<span style="min-width:0">'+'<span class="note-t" style="display:block">Update check failed</span>'+
         '<span class="note-d" style="display:block">'+escHtml(updateState.message||updateState.status)+'</span>'+
         '<span style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-sm" data-act="update-check">Check again</button>'+

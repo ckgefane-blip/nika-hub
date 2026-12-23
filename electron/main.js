@@ -1,5 +1,5 @@
 'use strict';
-// NIKA AI HUB desktop shell: single instance, tray, menu, window state,
+// NIKA Hub desktop shell: single instance, tray, menu, window state,
 // honest update check (no silent self-update; owner installs releases).
 const {app,BrowserWindow,Tray,Menu,nativeImage,shell,dialog,session}=require('electron');
 const path=require('path'),fs=require('fs');
@@ -31,7 +31,7 @@ else{
  function saveState(){if(!win)return;try{fs.writeFileSync(stateFile(),JSON.stringify(win.getBounds()))}catch{}}
  function createWindow(){const st=loadState();
   win=new BrowserWindow({width:st.width||1400,height:st.height||900,x:st.x,y:st.y,
-   title:'NIKA AI HUB v'+APP_VERSION,icon:ICON_PATH,autoHideMenuBar:false,
+   title:'NIKA Hub v'+APP_VERSION,icon:ICON_PATH,autoHideMenuBar:false,
    webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});
   win.loadURL(URL+'/?v='+APP_VERSION);
   /* rc.47: never leave a blank window. If the local page fails to
@@ -100,7 +100,7 @@ else{
   const map={1033:'en',1049:'ru',3082:'es',1036:'fr',1031:'de',1046:'pt',1025:'ar',2052:'zh',1081:'hi',1130:'yo',en:'en',ru:'ru',es:'es',fr:'fr',de:'de',pt:'pt',ar:'ar',zh:'zh',hi:'hi',yo:'yo'};
   try{const f=path.join(path.dirname(process.execPath),'installer-language.txt');
    const v=fs.readFileSync(f,'utf8').trim().toLowerCase();return map[v]||null}catch{return null}}
- app.setAboutPanelOptions({iconPath:ICON_PATH,applicationName:'NIKA AI HUB',applicationVersion:APP_VERSION,copyright:'Copyright (C) OTSI Ltd',credits:'NIKA AI HUB by OTSI Ltd — private gateway for Jael'});
+ app.setAboutPanelOptions({iconPath:ICON_PATH,applicationName:'NIKA Hub',applicationVersion:APP_VERSION,copyright:'Copyright (C) OTSI Ltd',credits:'NIKA Hub by OTSI Ltd — private gateway for Jael'});
  app.whenReady().then(async ()=>{
   await purgeCacheOnUpgrade();
   process.env.NIKA_INSTALLER_LANG=installerLanguage()||'';
@@ -110,38 +110,38 @@ else{
   fs.mkdirSync(process.env.NIKA_DATA,{recursive:true});
   let info=null;
   try{info=await require('../src/server').start(+process.env.PORT);} // resilient: dynamic fallback port
-  catch(e){await dialog.showMessageBox({type:'error',title:'NIKA AI HUB could not start',
-    message:'NIKA AI HUB could not start its local gateway.',
-    detail:'Reason: '+e.message+'\n\nClose the program using the port, then start NIKA AI HUB again. Your data is safe.',
+  catch(e){await dialog.showMessageBox({type:'error',title:'NIKA Hub could not start',
+    message:'NIKA Hub could not start its local gateway.',
+    detail:'Reason: '+e.message+'\n\nClose the program using the port, then start NIKA Hub again. Your data is safe.',
     buttons:['OK']});quitting=true;app.quit();return;}
   if(info&&info.url)URL=info.url;
   // Wait until the core answers before showing the app window.
   for(let i=0;i<50;i++){try{const r=await fetch(URL+'/healthz');if(r.ok)break;}catch{} await new Promise(r=>setTimeout(r,200));}
   createWindow();
   if(info&&info.fallback){const old=info.existingHub&&info.existingHub.isHub;
-   dialog.showMessageBox(win,{type:'info',title:'NIKA AI HUB is running',
-    message:'Port '+info.preferred+' was already in use'+(old?' by NIKA AI HUB '+info.existingHub.version+' (probably still in the system tray)':' by another program')+'.',
+   dialog.showMessageBox(win,{type:'info',title:'NIKA Hub is running',
+    message:'Port '+info.preferred+' was already in use'+(old?' by NIKA Hub '+info.existingHub.version+' (probably still in the system tray)':' by another program')+'.',
     detail:'No problem — this Hub is running at '+URL+' and your clients have been updated to this endpoint.\n\nTip: quit the older Hub from the system tray (right-click its icon → Quit) so only one Hub runs.',
     buttons:['OK']}).catch(()=>{});}
-  try{tray=new Tray(trayIcon());tray.setToolTip('NIKA AI HUB — private gateway for Jael');
+  try{tray=new Tray(trayIcon());tray.setToolTip('NIKA Hub — private gateway for Jael');
    tray.setContextMenu(Menu.buildFromTemplate([
-    {label:'Open NIKA AI HUB',click:openConsole},
+    {label:'Open NIKA Hub',click:openConsole},
     {label:'Check for updates',click:()=>checkUpdates(true)},
     {label:'Start Hub when I sign in',type:'checkbox',checked:(()=>{try{return app.getLoginItemSettings().openAtLogin}catch{return false}})(),click:(item)=>{try{app.setLoginItemSettings({openAtLogin:item.checked});}catch(e){}}},
     {type:'separator'},
     {label:'Quit (stops Hub)',click:()=>{quitting=true;app.quit();}}]));
    tray.on('click',()=>{win&&win.isVisible()?win.hide():openConsole();});}catch(e){console.log('Tray unavailable:',e.message);}
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-   {label:'NIKA AI HUB',submenu:[
+   {label:'Gateway',submenu:[
     {label:'Open console',click:openConsole},
     {label:'Check for updates',click:()=>checkUpdates(true)},
     {type:'separator'},
-    {label:'Quit',accelerator:'CmdOrCtrl+Q',click:()=>{quitting=true;app.quit();}}]},
-   {label:'View',submenu:[{label:'Reload',accelerator:'CmdOrCtrl+R',click:()=>{if(win)win.webContents.reloadIgnoringCache();}},{type:'separator'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]},
-   {label:'Help',submenu:[
+    {label:'Quit',accelerator:'CmdOrCtrl+Q',click:()=>{quitting=true;app.quit();}}]},   {label:'Help',submenu:[
     {label:'Install guide',click:()=>openHelpFile('INSTALL.md','Install guide')},
     {label:'Vet-once checklist',click:()=>openHelpFile(path.join('docs','VET-ONCE.md'),'Vet-once checklist')},
-    {label:'Production audit',click:()=>openHelpFile(path.join('docs','AUDIT-PRODUCTION.md'),'Production audit')},{type:'separator'},{label:'About NIKA AI HUB (OTSI Ltd)',click:()=>dialog.showMessageBox(win,{icon:ICON_PATH,type:'info',title:'About NIKA AI HUB',message:'NIKA AI HUB v'+APP_VERSION,detail:'Publisher: OTSI Ltd\nPrivate gateway for Jael. Local installation, loopback only, no telemetry.',buttons:['OK']})}]}]));
+    {label:'Production audit',click:()=>openHelpFile(path.join('docs','AUDIT-PRODUCTION.md'),'Production audit')},{type:'separator'},{label:'About NIKA Hub (OTSI Ltd)',click:()=>dialog.showMessageBox(win,{icon:ICON_PATH,type:'info',title:'About NIKA Hub',message:'NIKA Hub v'+APP_VERSION,detail:'Publisher: OTSI Ltd\nPrivate gateway for Jael. Local installation, loopback only, no telemetry.',buttons:['OK']})}]},
+
+   {label:'View',submenu:[{label:'Reload',accelerator:'CmdOrCtrl+R',click:()=>{if(win)win.webContents.reloadIgnoringCache();}},{type:'separator'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
   checkUpdates(false);
   let healthFails=0,restarting=false;
   setInterval(async ()=>{ if(quitting||restarting)return;

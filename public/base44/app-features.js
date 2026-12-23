@@ -373,7 +373,7 @@
       'Model: auto:free-first (or any approved eligible Hub model ID from Models).',
       'Save, send a message in Grok, then check here — Connected only after that real request succeeds. If it 403s, approve a provider for internal material under Providers → Manage.'
     ] : c.id==='claude-desktop' ? [
-      'Keep NIKA AI HUB running (it may sit in the system tray) — Claude connects to this PC, so Hub must be open.',
+      'Keep NIKA Hub running (it may sit in the system tray) — Claude connects to this PC, so Hub must be open.',
       'In Claude Desktop: Help → Troubleshooting → Enable Developer Mode, then Developer → Configure Third-Party Inference…',
       'Inference provider: Gateway. Credential kind: Static API key. Auth scheme: Bearer.',
       'Gateway base URL: <code>'+esc(c.endpoint)+'</code> — exactly this, with NO /v1 at the end. Claude adds /v1/models itself; adding /v1 makes /v1/v1/models and discovery fails.',
@@ -477,7 +477,7 @@
 
   function aboutModal(){
     openModal('<div class="modal" style="max-width:520px">'+
-      '<div class="modal-head"><img src="/app-icon.png?v=1.0.0-rc.50" alt="NIKA AI Hub" width="36" height="36" style="width:36px;height:36px;object-fit:contain;flex:none"><div><div class="modal-title">About NIKA AI Hub</div>'+
+      '<div class="modal-head"><img src="/app-icon.png?v=1.0.0-rc.50" alt="NIKA Hub" width="36" height="36" style="width:36px;height:36px;object-fit:contain;flex:none"><div><div class="modal-title">About NIKA Hub</div>'+
         '<div class="modal-sub">A local control plane for the models you already pay for.</div></div>'+
         '<button class="modal-x" data-act="close-modal" aria-label="Close">'+icon('x',17)+'</button></div>'+
       '<div class="modal-body">'+
@@ -585,7 +585,7 @@
       '<div style="font-size:20px;font-weight:600;letter-spacing:-.02em">You are signed out</div>'+
       '<p style="font-size:13px;color:var(--muted);max-width:40ch;line-height:1.55">This workspace stays on this computer. Nothing was uploaded or sent anywhere.</p>'+
       '<button class="btn btn-primary" data-act="signin-back" style="margin-top:4px">Return to the app</button>'+
-      '<span style="font-size:11.5px;color:var(--muted-2);margin-top:6px">NIKA AI Hub by OTSI Ltd</span>';
+      '<span style="font-size:11.5px;color:var(--muted-2);margin-top:6px">NIKA Hub by OTSI Ltd</span>';
   }
 
   function syncChrome(){
@@ -921,7 +921,7 @@
           saveState(); paint();
           toast('Restored', 'Your backup is in place');
         } catch (err) {
-          M.restoreErr = 'That file is not a NIKA AI Hub backup.';
+          M.restoreErr = 'That file is not a NIKA Hub backup.';
           paint();
           toast('Restore failed', 'The file could not be read as a backup', 'err');
         }

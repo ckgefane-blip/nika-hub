@@ -280,7 +280,7 @@ function updateChrome(page){
   document.getElementById('wsName').textContent = state.ws.name;
   document.getElementById('wsSub').textContent = state.ws.sub;
   document.getElementById('wsAv').textContent = state.ws.initial;
-  document.title = 'NIKA AI Hub · ' + (TITLES[page] || 'Overview');
+  document.title = 'NIKA Hub · ' + (TITLES[page] || 'Overview');
 
   var map = {
     healthy:{ cls:'', title:'Gateway online', sub:((window.__nikaLive&&window.__nikaLive.healthSub)||'Measured health: online') },

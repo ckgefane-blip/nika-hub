@@ -142,7 +142,7 @@
     var list = filteredModels();
     if (!state.models.length) {
       return '<tr><td colspan="8" style="padding:0"><div class="empty"><div class="empty-ico">'+icon('plug',20)+'</div>'+
-        '<div class="empty-t">No models approved yet — open NIKA AI Hub - Gateway and add a model.</div>'+
+        '<div class="empty-t">No models approved yet — open NIKA Hub - Gateway and add a model.</div>'+
         '<div class="empty-d">Models appear here after you connect a provider and add them yourself. Nothing is added automatically.</div>'+
         '<button class="btn btn-sm btn-primary" data-act="open-connect" style="margin-top:6px">'+icon('plus',14)+'Connect provider</button></div></td></tr>';
     }

@@ -30,7 +30,7 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "NIKA AI HUB",
+    "shortcutName": "NIKA Hub",
     "artifactName": "NIKA-AI-HUB-Setup-${version}.exe",
     "deleteAppDataOnUninstall": false
   },

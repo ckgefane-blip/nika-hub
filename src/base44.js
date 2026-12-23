@@ -637,7 +637,7 @@ function liveData(db, port, setting) {
     avatar: set('owner_avatar') || ''
   };
   const settings = {
-    gatewayName: set('gateway_name') || 'NIKA AI Hub',
+    gatewayName: set('gateway_name') || 'NIKA Hub',
     port: String(port),
     defaultProvider: set('default_provider') ||
       (providers.find(p => p.status === 'connected') || providers[0] || {}).id || '',

@@ -44,8 +44,8 @@ function page(){
 }
 function aboutPage(){
  var L=live();
- return '<div class="page-head"><div><h1>About</h1><p class="page-sub">NIKA AI Hub by OTSI Ltd.</p></div></div>'+
- card('NIKA AI Hub','<div style="display:flex;gap:14px;align-items:center"><img src="/app-icon.png" width="48" height="48" alt="NIKA AI Hub">'+
+ return '<div class="page-head"><div><h1>About</h1><p class="page-sub">NIKA Hub by OTSI Ltd.</p></div></div>'+
+ card('NIKA Hub','<div style="display:flex;gap:14px;align-items:center"><img src="/app-icon.png" width="48" height="48" alt="NIKA Hub">'+
  '<div><b>Version</b> '+esc(L.version||'Unknown')+'<br><b>Publisher</b> OTSI Ltd<br><b>Gateway</b> '+esc(endpoint())+'</div></div>'+
  '<p>Private gateway for Jael and your other clients. Provider keys stay in the vault on this computer; clients get Hub tokens only. Paid use off by default ($0 ceiling). Brain optional, off unless you turn it on.</p>'+
  '<p class="muted">Live data only. Unknown where nothing measured yet.</p>'+

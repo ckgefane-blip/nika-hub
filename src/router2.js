@@ -1,6 +1,6 @@
 'use strict';
 /*
- * NIKA AI HUB — Routing Engine 2.0 core (standalone, pure).
+ * NIKA Hub — Routing Engine 2.0 core (standalone, pure).
  *
  * No I/O, no globals mutated except the caller-owned `state` object passed to
  * applyFailure/route. Persistence (quota buckets, circuit breaker), upstream

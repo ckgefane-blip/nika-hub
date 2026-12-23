@@ -342,7 +342,7 @@ function claudeDiscoveryEntry(m){
  const classLabel={free:'Free',limited_time_paid:'Limited-time paid',paid:'Paid (within ceiling)',local:'Local'}[cls]||cls;
  const entry={...modelEntry(m),
   display_name:m.display_name||m.upstream_id,
-  description:(m.display_name||m.upstream_id)+' via NIKA AI HUB · '+m.provider_id+' · '+classLabel,
+  description:(m.display_name||m.upstream_id)+' via NIKA Hub · '+m.provider_id+' · '+classLabel,
   type:'model',
   created_at:m.created_at||new Date(0).toISOString(),
   hub_model_id:m.id,claude_alias:claudeAliasFor(m)};
@@ -536,9 +536,9 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
    const i=cands.findIndex(m=>m.id===st.model_id);if(i>0){const [m]=cands.splice(i,1);cands.unshift(m);}}}
  db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,'chat',?)").run(rid,client.client_id,b.model,classification,'running',now());
  if(!cands.length){releasePaid(reservation.id);const elig={approved:stages.approved,excluded:stages.excluded,router_rejected:routerRejected,classification,requested_model:b.model||null,paid_ceiling_usd:+setting('paid_ceiling_usd')||0};
-  db.prepare("UPDATE requests SET status='blocked',error=?,latency_ms=? WHERE id=?").run((C.localOnly(classification)?'local_only_unavailable':'no_eligible_model')+' | eligibility '+JSON.stringify(elig),Date.now()-started,rid);
+  db.prepare("UPDATE requests SET status='blocked',error=?,latency_ms=? WHERE id=?").run((C.localOnly(classification)?'classification_blocked':'no_eligible_model')+' | eligibility '+JSON.stringify(elig),Date.now()-started,rid);
   try{db.prepare('INSERT INTO request_attempts VALUES(?,?,?,?,?,?,?,?)').run(id(),rid,null,b.model,'blocked',JSON.stringify(elig).slice(0,900),Date.now()-started,now());}catch{}
-  return err(res,403,externalPaused()&&!C.localOnly(classification)?'external_routing_paused':C.localOnly(classification)?'local_only_unavailable':'no_eligible_model',externalPaused()&&!C.localOnly(classification)?'External routing is paused by the owner. Only local models may answer until resumed.':C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local model is available. Fail-closed.':'No eligible approved model. Exclusion reasons are in error.eligibility.excluded (approved='+stages.approved+').',{request_id:rid,eligibility:elig});}
+  return err(res,C.localOnly(classification)||externalPaused()?403:503,externalPaused()&&!C.localOnly(classification)?'classification_blocked':C.localOnly(classification)?'classification_blocked':'no_eligible_model',externalPaused()&&!C.localOnly(classification)?'External routing is paused by the owner. Only local models may answer until resumed.':C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local model is available. Fail-closed.':'No eligible approved model. Exclusion reasons are in error.eligibility.excluded (approved='+stages.approved+').',{request_id:rid,eligibility:elig});}
  let messages=canon.messages;
  let compressed=0;
  if(b.nika?.compress||setting('compression')==='1'){const c=C.compressMessages(messages);messages=c.messages;compressed=c.tokens_saved;
@@ -666,7 +666,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   if(recent>=5)db.prepare("INSERT OR REPLACE INTO settings VALUES('degraded_mode','1')").run();
   releasePaid(reservation.id);
   if(lastErr?.status===429){const ra=Math.max(1,+lastErr.retry_after||60);
-   return err(res,429,'rate_limited',String(lastErr.message||'Rate limited by provider'),
+   return err(res,429,'quota_exhausted',String(lastErr.message||'Rate limited by provider'),
     {request_id:rid,retryable:true,retry_after:ra,headers:{'Retry-After':String(ra)}});}
   return err(res,502,'provider_failure',String(lastErr?.message||'All eligible models failed'),{request_id:rid,retryable:true});}
  const {m,j}=result;const norm=GW.normalizeResult(j);
@@ -757,22 +757,22 @@ function requireScope(req,res,...want){const c=auth(req);
  if(!hasScope(c,...want)){err(res,403,'insufficient_scope',
   'Token scope does not allow this (needs '+want.join(' or ')+')');return null;}
  return c;}
-route('GET','/healthz',(req,res)=>send(res,200,{status:'ok',app:'NIKA AI HUB',version:APP_VERSION,port:server.address()?.port||null}));
+route('GET','/healthz',(req,res)=>send(res,200,{status:'ok',app:'NIKA Hub',version:APP_VERSION,port:server.address()?.port||null}));
 route('GET','/readyz',(req,res)=>send(res,200,{status:'ready',models:approvedModels().length}));
 route('GET','/nika/v1/capabilities',(req,res)=>send(res,200,{api_versions:['v1'],inference:{chat_completions:true,responses:true,anthropic_messages:true,embeddings:true,streaming:true,cancellation:true},features:{tools:true,structured_outputs:true,vision:true,mcp:true,fusion:true,compression:true,hedging:true,discovery_watchers:true,connect_flow:true,circuit_breaker:true,sticky_sessions:true,idempotency:true,prometheus_metrics:true,client_detection:true,auto_client_configuration:true,playground:true,command_palette:true,modalities:P567.MODALITY_IDS,keys_depth:true,analytics:true,logs_inspector:true,degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused()},classification:{supported:C.CLASSES,default:'internal',external_client_default:'internal',per_client:true},attribution:{provider:true,upstream_model:true,hub_model:true,fallback:true,mapped_to_auto:true},model_mapping:{specific_chat_name_maps_to_eligible_auto:true,paid_ceiling_respected:true,local_only_respected:true},virtual_models:['auto:free-first','auto:best','auto:private','auto:goal',...H.listChains(db).map(c=>c.callable)]}));
-route('GET','/nika/v1/runtime',(req,res)=>send(res,200,{app:'NIKA AI HUB',short_name:'NIKA HUB',instance_id:setting('instance_id'),version:APP_VERSION,port:server.address()?.port}));
+route('GET','/nika/v1/runtime',(req,res)=>send(res,200,{app:'NIKA Hub',short_name:'NIKA HUB',instance_id:setting('instance_id'),version:APP_VERSION,port:server.address()?.port}));
 route('GET','/openapi.json',(req,res)=>send(res,200,require('./openapi')));
 route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models','inference');if(!client)return;
  const eligible=discoveryEligible(client);
  const hasLocal=eligible.some(m=>GW.effectiveClass(m)==='local');
  const virtual=[];
  if(eligible.length)virtual.push(
-  {id:'claude-hub-auto',display_name:'NIKA Hub Auto',description:'NIKA AI HUB intelligent routing · free first, then limited-time paid, then paid within ceiling',type:'model',capacity_class:'virtual',anthropic_family_tier:'sonnet',is_family_default:true},
-  {id:'auto:free-first',display_name:'Auto · Free first',description:'NIKA AI HUB intelligent routing · free first',type:'model',capacity_class:'virtual'},
-  {id:'auto:best',display_name:'Auto · Best',description:'NIKA AI HUB intelligent routing · best measured',type:'model',capacity_class:'virtual'},
+  {id:'claude-hub-auto',display_name:'NIKA Hub Auto',description:'NIKA Hub intelligent routing · free first, then limited-time paid, then paid within ceiling',type:'model',capacity_class:'virtual',anthropic_family_tier:'sonnet',is_family_default:true},
+  {id:'auto:free-first',display_name:'Auto · Free first',description:'NIKA Hub intelligent routing · free first',type:'model',capacity_class:'virtual'},
+  {id:'auto:best',display_name:'Auto · Best',description:'NIKA Hub intelligent routing · best measured',type:'model',capacity_class:'virtual'},
   {id:'auto:goal',display_name:'NIKA Hub Goal Auto',description:'NIKA Hub Goal Auto · routes by goal/intent (coding, reasoning, agent, vision, fast, heavy, general) · free first, then limited-time paid, then paid within ceiling',type:'model',capacity_class:'virtual'});
  if(hasLocal)virtual.push({id:'auto:private',display_name:'Auto · Private (local)',description:'Local models only',type:'model',capacity_class:'virtual'});
- virtual.push(...H.listChains(db).map(c=>({id:c.callable,display_name:'Auto · Chain '+c.name,description:'NIKA AI HUB routing chain',type:'model',capacity_class:'virtual',chain:c.name,model_ids:c.model_ids})));
+ virtual.push(...H.listChains(db).map(c=>({id:c.callable,display_name:'Auto · Chain '+c.name,description:'NIKA Hub routing chain',type:'model',capacity_class:'virtual',chain:c.name,model_ids:c.model_ids})));
  const groups={virtual,free:[],limited_time_paid:[],paid:[],local:[]};
  const data=[...virtual];
  for(const m of eligible){
@@ -790,8 +790,8 @@ route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models',
    picker_entries:data.filter(d=>recognizablyClaude(d.id)).length,
    note:'Claude Desktop shows recognizably-Claude IDs only; claude-hub-* aliases carry truthful display names and resolve to the exact model.'},
   empty_message:eligible.length?null:(approvedModels().length
-   ?'No approved model is currently eligible (check provider keys, paid ceiling and owner exclusions in NIKA AI HUB).'
-   :'No models approved yet — open NIKA AI HUB and add a model.')});});
+   ?'No approved model is currently eligible (check provider keys, paid ceiling and owner exclusions in NIKA Hub).'
+   :'No models approved yet — open NIKA Hub and add a model.')});});
 route('POST','/v1/chat/completions',async(req,res)=>{const c=requireScope(req,res,'inference');if(!c)return;await inference(req,res,await body(req),c);});
 route('POST','/v1/responses',async(req,res)=>{const c=requireScope(req,res,'inference');if(!c)return;await inference(req,res,await body(req),c,'responses');});
 route('POST','/v1/messages',async(req,res)=>{const c=requireScope(req,res,'inference');if(!c)return;await inference(req,res,await body(req),c,'messages');});
@@ -824,11 +824,11 @@ route('POST','/v1/embeddings',async(req,res)=>{const c=requireScope(req,res,'inf
  releasePaid(reservation.id);
  db.prepare("UPDATE requests SET status=?,error=? WHERE id=?").run(cands.length?'error':'blocked',cands.length?String(lastErr?.message||'failed'):'no_eligible_model',rid);
  // Fail closed: never fabricate a hash embedding.
- if(!cands.length)return err(res,403,C.localOnly(classification)?'local_only_unavailable':'no_eligible_model',
+ if(!cands.length)return err(res,C.localOnly(classification)?403:503,C.localOnly(classification)?'classification_blocked':'no_eligible_model',
   C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local embedding model is available. Fail-closed — no fake embedding was generated.'
    :'No eligible approved embedding model (check $0 paid ceiling, allowed classes, quota and key). No fake embedding was generated.',{request_id:rid});
  if(lastErr?.status===429){const ra=Math.max(1,+lastErr.retry_after||60);
-  return err(res,429,'rate_limited',String(lastErr.message),{request_id:rid,retryable:true,retry_after:ra,headers:{'Retry-After':String(ra)}});}
+  return err(res,429,'quota_exhausted',String(lastErr.message),{request_id:rid,retryable:true,retry_after:ra,headers:{'Retry-After':String(ra)}});}
  return err(res,502,'provider_failure',String(lastErr?.message||'Embedding providers failed'),{request_id:rid,retryable:true});});
 route('POST','/nika/v1/fusion',async(req,res)=>{const c=requireScope(req,res,'inference');if(!c)return;const b=await body(req);
  try{const classification=classificationFor(c,b.nika?.classification||b.classification,JSON.stringify({messages:b.messages,input:b.input}),req.headers['x-nika-classification']);
@@ -1557,7 +1557,7 @@ route('POST','/api/clients/dry-run',(req,res)=>{
   note:'Dry run only — detection read, no client config written.'});});
 route('POST','/api/security/classify-test',async(req,res)=>{const b=await body(req);
  const text=String(b.text||'').slice(0,10000);
- const declared=C.CLASSES.includes(b.declared)?b.declared:(setting('default_classification')||'confidential');
+ const declared=C.normalizeClassification(b.declared)||(setting('default_classification')||'confidential');
  const effective=C.effectiveClassification(declared,text);
  const det=C.detectContent(text);
  send(res,200,{declared,effective,matches:det.matches,specifics:det.specifics,patterns:C.DETECTORS,local_only:C.localOnly(effective),
@@ -1623,7 +1623,7 @@ route('POST','/api/backup/restore',async(req,res)=>{const b=await body(req);
    JSON.stringify({file,created_at:bundle.created_at,staged_at:now()}));
   audit('owner','backup.restore_staged',file,'applies on restart');
   send(res,200,{ok:true,staged:true,file,created_at:bundle.created_at,
-   note:'Restore staged. Restart NIKA AI HUB to apply it; current data is kept as pre-restore-*.db. Nothing has been replaced yet.'});}
+   note:'Restore staged. Restart NIKA Hub to apply it; current data is kept as pre-restore-*.db. Nothing has been replaced yet.'});}
  catch(e){send(res,200,{ok:false,staged:false,file,
   error:'Restore staging failed — wrong passphrase or corrupt backup. Live data untouched.'});}});
 const SETTINGS_ALLOWLIST=new Set(['paid_ceiling_usd','default_classification','language','theme','appearance',
@@ -1863,7 +1863,7 @@ route('POST','/api/clients/:id/repair',async(req,res,p)=>{const b=await body(req
  send(res,200,{repaired:true,health,applied:preview,backup,rollback:backup?`restore ${backup}`:null});});
 const qualityJobs=new Map(); // suiteId -> {cancelled,started_at,models_done}
 async function runQualitySuite(suite,opts={}){const prompts=JSON.parse(suite.prompts||'[]');
- const cls=['public','internal','confidential','restricted'].includes(opts.classification)?opts.classification:'internal';
+ const cls=C.effectiveClassification(opts.classification);
  let cands=candidates('auto:best',cls,'auto:best');
  if(Array.isArray(opts.model_ids)&&opts.model_ids.length)
   cands=cands.filter(m=>opts.model_ids.includes(m.id));
@@ -2331,7 +2331,7 @@ route('POST','/api/update/apply',async(req,res)=>{
   // reparented waiter (wscript, hidden, so taskkill of the Hub cannot
   // kill it) waits for Setup to exit and starts the Hub if it is not
   // already running. Data/keys/settings live outside the install dir.
-  const hubExe=path.join(path.dirname(process.execPath),'NIKA AI HUB.exe');
+  const hubExe=path.join(path.dirname(process.execPath),'NIKA Hub.exe');
   /* rc.47: NO .cmd / cmd.exe waiter. A batch file runs in a console
      window (Windows 11 may surface it as PowerShell/Terminal), which
      owners saw during update. wscript.exe is a GUI-subsystem host:
@@ -2346,7 +2346,7 @@ route('POST','/api/update/apply',async(req,res)=>{
    +'sh.Run Chr(34)&'+q(file)+'&Chr(34)&" /S",0,True\r\n'
    +'WScript.Sleep 3000\r\n'
    +'Set svc=GetObject("winmgmts:\\\\root\\cimv2")\r\n'
-   +'Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA AI HUB.exe\'")\r\n'
+   +'Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA Hub.exe\'")\r\n'
    +'If procs.Count=0 Then sh.Run Chr(34)&'+q(hubExe)+'&Chr(34),1,False\r\n');
   const child=spawn('wscript.exe',['//B','//Nologo',vbs],
    {detached:true,stdio:'ignore',windowsHide:true});child.unref();
@@ -2355,7 +2355,7 @@ route('POST','/api/update/apply',async(req,res)=>{
  send(res,200,{ok:true,downloaded:true,launched:true,version:chk.latest,
   message:'Installing update '+chk.latest+' now. The Hub will close and reopen on the new version; your data, keys and settings are preserved — no delete or reinstall needed.'});});
 // ---- Wave 4: MCP server surface (JSON-RPC 2.0, token auth) ----
-route('GET','/mcp',(req,res)=>send(res,200,{server:'NIKA AI HUB MCP',protocol:'2024-11-05',
+route('GET','/mcp',(req,res)=>send(res,200,{server:'NIKA Hub MCP',protocol:'2024-11-05',
  transport:'POST JSON-RPC 2.0 to /mcp with Authorization: Bearer <client token>',tools:W.MCP_TOOLS}));
 route('POST','/mcp',async(req,res)=>{const c=auth(req);const b=await body(req);
  if(c&&!hasScope(c,'inference'))return send(res,200,{jsonrpc:'2.0',id:b.id??null,error:{code:-32003,message:'insufficient_scope: inference scope required'}});
@@ -2363,7 +2363,7 @@ route('POST','/mcp',async(req,res)=>{const c=auth(req);const b=await body(req);
  const fail=(code,message)=>send(res,200,{jsonrpc:'2.0',id:b.id??null,error:{code,message}});
  if(!c)return fail(-32001,'unauthorized: Bearer client token required');
  if(b.method==='initialize')return reply({protocolVersion:'2024-11-05',
-  capabilities:{tools:{}},serverInfo:{name:'NIKA AI HUB',version:APP_VERSION}});
+  capabilities:{tools:{}},serverInfo:{name:'NIKA Hub',version:APP_VERSION}});
  if(b.method==='notifications/initialized'){res.writeHead(202);return res.end();}
  if(b.method==='ping')return reply({});
  if(b.method==='tools/list')return reply({tools:W.MCP_TOOLS});
@@ -2372,7 +2372,7 @@ route('POST','/mcp',async(req,res)=>{const c=auth(req);const b=await body(req);
   try{
    if(name==='nika_health')return text({status:'ok',models:approvedModels().length,degraded_mode:setting('degraded_mode')==='1'});
    if(name==='nika_models')return text({models:approvedModels().map(modelEntry),
-    empty_message:approvedModels().length?null:'No models approved yet — open NIKA AI HUB and add a model.'});
+    empty_message:approvedModels().length?null:'No models approved yet — open NIKA Hub and add a model.'});
    if(name==='nika_capacity')return text(C.ledger(db));
    if(name==='nika_proposals')return text({proposals:db.prepare("SELECT provider,model_id,display_name,capacity_class,score,evidence_url FROM discovery_proposals WHERE status='pending' ORDER BY score DESC").all()});
    if(name==='nika_chat'){ // reuse inference via internal capture
@@ -2432,7 +2432,7 @@ route('POST','/api/playground/chat',async(req,res)=>{const b=await body(req);
  const msgs=Array.isArray(b.messages)?b.messages.filter(m=>m&&['system','user','assistant'].includes(m.role)&&typeof m.content==='string'&&m.content.trim()):[];
  if(!msgs.length||!msgs.some(m=>m.role==='user'))
   return err(res,400,'messages_required','Send at least one user message.');
- const classification=C.CLASSES.includes(b.classification)?b.classification:'internal';
+ const classification=C.effectiveClassification(b.classification);
  const payload={model:typeof b.model==='string'&&b.model?b.model:'auto:free-first',
   messages:msgs.slice(-50),stream:b.stream!==false,
   temperature:Number.isFinite(+b.temperature)?Math.min(2,Math.max(0,+b.temperature)):undefined,
@@ -2476,7 +2476,7 @@ route('POST','/api/wizard/test-chat',async(req,res)=>{const b=await body(req);
  const t0=Date.now();
  const payload={model:b.model||'auto:free-first',
    messages:[{role:'user',content:b.prompt||'Reply with OK'}],
-   nika:{classification:['public','internal','confidential','restricted'].includes(b.classification)?b.classification:'public'}};
+   nika:{classification:C.effectiveClassification(b.classification)}};
  if(b.temperature!==undefined&&b.temperature!==null&&!isNaN(+b.temperature))payload.temperature=Math.max(0,Math.min(2,+b.temperature));
  if(b.max_tokens!==undefined&&b.max_tokens!==null&&!isNaN(+b.max_tokens))payload.max_tokens=Math.max(1,Math.min(32768,Math.round(+b.max_tokens)));
  const r=await fetch(`http://127.0.0.1:${port}/v1/chat/completions`,{method:'POST',
@@ -2809,7 +2809,7 @@ async function runModality(modality,b,client){
   throw Object.assign(new Error(C.localOnly(classification)
    ?'Confidential/restricted is local-only and no eligible local '+modality+' model is available. Fail-closed.'
    :'No eligible approved '+modality+' model. Connect a provider or add a '+modality+' model first (check $0 paid ceiling, quota and key scope).'),
-   {code:C.localOnly(classification)?'local_only_unavailable':'no_eligible_model',
+   {code:C.localOnly(classification)?'classification_blocked':'no_eligible_model',
     status:403,request_id:rid});}
  let lastErr=null;const failed=[];
  for(let i=0;i<Math.min(cands.length,20);i++){
@@ -3214,7 +3214,7 @@ function publishEndpoint(info){
  process.env.PORT=String(info.port);
  try{fs.mkdirSync(DATA,{recursive:true});
   const f=path.join(DATA,'hub-endpoint.json'),tmp=f+'.tmp';
-  fs.writeFileSync(tmp,JSON.stringify({app:'NIKA AI HUB',version:APP_VERSION,url,port:info.port,
+  fs.writeFileSync(tmp,JSON.stringify({app:'NIKA Hub',version:APP_VERSION,url,port:info.port,
    preferred_port:info.preferred,fallback:!!info.fallback,
    existing_hub:info.existingHub&&info.existingHub.isHub?{version:info.existingHub.version,port:info.existingHub.port}:null,
    pid:process.pid,at:new Date().toISOString()},null,2));
@@ -3226,9 +3226,9 @@ async function start(port){
  const info=await PORTLIB.listenResilient(server,pt); // never EADDRINUSE-crash
  startInfo={...info,url:publishEndpoint(info)};
  if(info.fallback)console.log(`Port ${info.preferred} was already in use`+
-  (info.existingHub&&info.existingHub.isHub?` by NIKA AI HUB ${info.existingHub.version}`:' by another program')+
+  (info.existingHub&&info.existingHub.isHub?` by NIKA Hub ${info.existingHub.version}`:' by another program')+
   ` — Hub is running on ${startInfo.url} instead. Clients are updated to this endpoint.`);
- console.log(`NIKA AI HUB ${startInfo.url}`);
+ console.log(`NIKA Hub ${startInfo.url}`);
  D.startWatchers(db,{decKey:k=>C.dec(vkey,k.secret_enc),ssrfCheck:C.ssrfCheck});
  try{HUB2.startBrain(db,{approvedModels,providerEnabled,hasUsableKey,
   probeHealth:probeModelHealth});}catch(e){console.log('brain start:',e.message);}
@@ -3258,6 +3258,6 @@ async function start(port){
   healthTimer.unref();}
  return startInfo;}
 if(require.main===module){
- start().catch(e=>{console.error('NIKA AI HUB could not start:',e.message);
+ start().catch(e=>{console.error('NIKA Hub could not start:',e.message);
   console.error('Close the program using the port, or set PORT to a free port, then start again.');process.exitCode=1;});}
 module.exports={server,db,start,getStartInfo:()=>startInfo};

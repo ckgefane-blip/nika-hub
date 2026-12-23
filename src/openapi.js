@@ -1,4 +1,4 @@
-module.exports={openapi:'3.1.0',info:{title:'NIKA AI HUB',version:(()=>{try{return require('../package.json').version}catch{return 'Unknown'}})()},paths:{
+module.exports={openapi:'3.1.0',info:{title:'NIKA Hub',version:(()=>{try{return require('../package.json').version}catch{return 'Unknown'}})()},paths:{
 '/healthz':{get:{summary:'Liveness'}},'/readyz':{get:{summary:'Readiness'}},
 '/v1/models':{get:{summary:'Approved models grouped by capacity class',security:[{bearer:[]}]}},
 '/v1/chat/completions':{post:{summary:'Chat inference with attribution headers + SSE nika events'}},

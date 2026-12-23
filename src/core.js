@@ -27,7 +27,8 @@ function detectContent(bodyText=''){const text=String(bodyText||'');const matche
  if(matches.some(m=>m.kind==='financial'))specifics.push('financial term');
  if(matches.some(m=>m.kind==='health'))specifics.push('health term');
  return {matches,specifics};}
-function effectiveClassification(declared,bodyText=''){let c=CLASSES.includes(declared)?declared:'confidential';
+function normalizeClassification(declared){if(declared===null||declared===undefined||declared==='')return null;const v=String(declared).trim().toLowerCase().replace(/[\s-]+/g,'_');if(CLASSES.includes(v))return v;if(['local_only','localonly','private','secret','top_secret'].includes(v))return 'restricted';return 'confidential';}
+function effectiveClassification(declared,bodyText=''){let c=normalizeClassification(declared)||'confidential';
  for(const m of detectContent(bodyText).matches)
   if(CLASSES.indexOf(m.level)>CLASSES.indexOf(c))c=m.level;
  return c;}
@@ -86,7 +87,7 @@ function scoreModel(m,profile,nowMs=Date.now()){let s=(m.quality||50)*0.4+(m.spe
  if(m.expires_at){const days=(Date.parse(m.expires_at)-nowMs)/864e5;if(days<7)s+=20;if(days<2)s+=20;}
  return s;}
 function compress(text){return text.replace(/\s+/g,' ').trim();}
-module.exports={vaultKey,enc,dec,hash,CLASSES,effectiveClassification,detectContent,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
+module.exports={vaultKey,enc,dec,hash,CLASSES,normalizeClassification,effectiveClassification,detectContent,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
 // --- Wave 2: bandit (persisted), compression, expiry ---
 function banditStats(db){try{return JSON.parse(db.prepare("SELECT v FROM settings WHERE k='bandit_stats'").get()?.v||'{}')}catch{return{}}}
 function banditUpdate(db,modelId,ok,latencyMs){const s=banditStats(db);const m=s[modelId]||{a:1,b:1,n:0,lat:0};

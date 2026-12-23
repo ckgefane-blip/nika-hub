@@ -27,7 +27,7 @@ window.NikaData = (function(){
       activity:[], notifications:[],
       filters:{ models:{ q:'', provider:'all', status:'all', sort:'name', dir:1 },
         activity:{ q:'', status:'all', provider:'all' }, usage:{ sort:'cost', dir:-1 } },
-      settings:{ gatewayName:'NIKA AI Hub', port:'', defaultProvider:'', defaultModel:'auto:free-first',
+      settings:{ gatewayName:'NIKA Hub', port:'', defaultProvider:'', defaultModel:'auto:free-first',
         timeout:30, retries:0, logLevel:'info', autoRetry:true, stream:true,
         logPrompts:false, requireKey:false, retention:'30 days', telemetry:false,
         theme:'system', healthState:'degraded' }

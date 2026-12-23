@@ -1,4 +1,4 @@
-; NIKA AI HUB — NSIS installer script
+; NIKA Hub — NSIS installer script
 ; Per-user install ($LOCALAPPDATA\Programs\NIKA AI HUB), no admin needed.
 ; Build AFTER electron-builder produces dist\win-unpacked (logo already
 ; embedded in the App exe BEFORE packaging). MUI_ICON must be defined
@@ -11,13 +11,17 @@ Unicode True
 !ifndef ICON
   !define ICON "icon.ico"
 !endif
-!define MUI_ICON "${ICON}"
-!define MUI_UNICON "${ICON}"
+!ifndef MUI_ICON
+  !define MUI_ICON "${ICON}"
+!endif
+!ifndef MUI_UNICON
+  !define MUI_UNICON "${ICON}"
+!endif
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-!define APPNAME "NIKA AI HUB"
-!define APPVERSION "1.0.0-rc.54"
+!define APPNAME "NIKA Hub"
+!define APPVERSION "1.0.0-rc.55"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 369920
@@ -34,11 +38,12 @@ Name "${APPNAME}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\NIKA AI HUB"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+SetCompressor lzma
+SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.54"
-VIFileVersion "1.0.0.54"
+VIProductVersion "1.0.0.55"
+VIFileVersion "1.0.0.55"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -80,36 +85,36 @@ LangString BrandSub ${LANG_ARABIC} "بوابة خاصة لـ Jael"
 LangString BrandSub ${LANG_SIMPCHINESE} "Jael 私有网关"
 LangString BrandSub ${LANG_HINDI} "Jael के लिए निजी गेटवे"
 LangString BrandSub ${LANG_YORUBA} "ẹnu-ọ̀nà aládàáni fún Jael"
-LangString StartNow ${LANG_ENGLISH} "Start NIKA AI HUB now"
-LangString StartNow ${LANG_RUSSIAN} "Запустить NIKA AI HUB сейчас"
-LangString StartNow ${LANG_SPANISHINTERNATIONAL} "Iniciar NIKA AI HUB ahora"
-LangString StartNow ${LANG_FRENCH} "Démarrer NIKA AI HUB maintenant"
-LangString StartNow ${LANG_GERMAN} "NIKA AI HUB jetzt starten"
-LangString StartNow ${LANG_PORTUGUESEBR} "Iniciar o NIKA AI HUB agora"
-LangString StartNow ${LANG_ARABIC} "تشغيل NIKA AI HUB الآن"
-LangString StartNow ${LANG_SIMPCHINESE} "立即启动 NIKA AI HUB"
-LangString StartNow ${LANG_HINDI} "NIKA AI HUB अभी शुरू करें"
-LangString StartNow ${LANG_YORUBA} "Bẹ̀rẹ̀ NIKA AI HUB nísinsìnyí"
-LangString ClosingHub ${LANG_ENGLISH} "Closing running NIKA AI HUB before installing..."
-LangString ClosingHub ${LANG_RUSSIAN} "Закрытие работающего NIKA AI HUB перед установкой..."
-LangString ClosingHub ${LANG_SPANISHINTERNATIONAL} "Cerrando NIKA AI HUB en ejecución antes de instalar..."
-LangString ClosingHub ${LANG_FRENCH} "Fermeture de NIKA AI HUB en cours avant l'installation..."
-LangString ClosingHub ${LANG_GERMAN} "Laufendes NIKA AI HUB wird vor der Installation geschlossen..."
-LangString ClosingHub ${LANG_PORTUGUESEBR} "Fechando o NIKA AI HUB em execução antes de instalar..."
-LangString ClosingHub ${LANG_ARABIC} "إغلاق NIKA AI HUB قيد التشغيل قبل التثبيت..."
-LangString ClosingHub ${LANG_SIMPCHINESE} "安装前正在关闭运行中的 NIKA AI HUB..."
-LangString ClosingHub ${LANG_HINDI} "इंस्टॉल करने से पहले चल रहा NIKA AI HUB बंद किया जा रहा है..."
-LangString ClosingHub ${LANG_YORUBA} "Ń pa NIKA AI HUB tó ń ṣiṣẹ́ dé ṣáájú fífi sípò..."
-LangString DataKept ${LANG_ENGLISH} "NIKA AI HUB closed. Your data is preserved."
-LangString DataKept ${LANG_RUSSIAN} "NIKA AI HUB закрыт. Ваши данные сохранены."
-LangString DataKept ${LANG_SPANISHINTERNATIONAL} "NIKA AI HUB cerrado. Sus datos se conservan."
-LangString DataKept ${LANG_FRENCH} "NIKA AI HUB fermé. Vos données sont préservées."
-LangString DataKept ${LANG_GERMAN} "NIKA AI HUB geschlossen. Ihre Daten bleiben erhalten."
-LangString DataKept ${LANG_PORTUGUESEBR} "NIKA AI HUB fechado. Seus dados foram preservados."
-LangString DataKept ${LANG_ARABIC} "تم إغلاق NIKA AI HUB. تم الحفاظ على بياناتك."
-LangString DataKept ${LANG_SIMPCHINESE} "NIKA AI HUB 已关闭。您的数据已保留。"
-LangString DataKept ${LANG_HINDI} "NIKA AI HUB बंद हो गया। आपका डेटा सुरक्षित है।"
-LangString DataKept ${LANG_YORUBA} "NIKA AI HUB ti pa dé. A pa dátà rẹ mọ́."
+LangString StartNow ${LANG_ENGLISH} "Start NIKA Hub now"
+LangString StartNow ${LANG_RUSSIAN} "Запустить NIKA Hub сейчас"
+LangString StartNow ${LANG_SPANISHINTERNATIONAL} "Iniciar NIKA Hub ahora"
+LangString StartNow ${LANG_FRENCH} "Démarrer NIKA Hub maintenant"
+LangString StartNow ${LANG_GERMAN} "NIKA Hub jetzt starten"
+LangString StartNow ${LANG_PORTUGUESEBR} "Iniciar o NIKA Hub agora"
+LangString StartNow ${LANG_ARABIC} "تشغيل NIKA Hub الآن"
+LangString StartNow ${LANG_SIMPCHINESE} "立即启动 NIKA Hub"
+LangString StartNow ${LANG_HINDI} "NIKA Hub अभी शुरू करें"
+LangString StartNow ${LANG_YORUBA} "Bẹ̀rẹ̀ NIKA Hub nísinsìnyí"
+LangString ClosingHub ${LANG_ENGLISH} "Closing running NIKA Hub before installing..."
+LangString ClosingHub ${LANG_RUSSIAN} "Закрытие работающего NIKA Hub перед установкой..."
+LangString ClosingHub ${LANG_SPANISHINTERNATIONAL} "Cerrando NIKA Hub en ejecución antes de instalar..."
+LangString ClosingHub ${LANG_FRENCH} "Fermeture de NIKA Hub en cours avant l'installation..."
+LangString ClosingHub ${LANG_GERMAN} "Laufendes NIKA Hub wird vor der Installation geschlossen..."
+LangString ClosingHub ${LANG_PORTUGUESEBR} "Fechando o NIKA Hub em execução antes de instalar..."
+LangString ClosingHub ${LANG_ARABIC} "إغلاق NIKA Hub قيد التشغيل قبل التثبيت..."
+LangString ClosingHub ${LANG_SIMPCHINESE} "安装前正在关闭运行中的 NIKA Hub..."
+LangString ClosingHub ${LANG_HINDI} "इंस्टॉल करने से पहले चल रहा NIKA Hub बंद किया जा रहा है..."
+LangString ClosingHub ${LANG_YORUBA} "Ń pa NIKA Hub tó ń ṣiṣẹ́ dé ṣáájú fífi sípò..."
+LangString DataKept ${LANG_ENGLISH} "NIKA Hub closed. Your data is preserved."
+LangString DataKept ${LANG_RUSSIAN} "NIKA Hub закрыт. Ваши данные сохранены."
+LangString DataKept ${LANG_SPANISHINTERNATIONAL} "NIKA Hub cerrado. Sus datos se conservan."
+LangString DataKept ${LANG_FRENCH} "NIKA Hub fermé. Vos données sont préservées."
+LangString DataKept ${LANG_GERMAN} "NIKA Hub geschlossen. Ihre Daten bleiben erhalten."
+LangString DataKept ${LANG_PORTUGUESEBR} "NIKA Hub fechado. Seus dados foram preservados."
+LangString DataKept ${LANG_ARABIC} "تم إغلاق NIKA Hub. تم الحفاظ على بياناتك."
+LangString DataKept ${LANG_SIMPCHINESE} "NIKA Hub 已关闭。您的数据已保留。"
+LangString DataKept ${LANG_HINDI} "NIKA Hub बंद हो गया। आपका डेटा सुरक्षित है।"
+LangString DataKept ${LANG_YORUBA} "NIKA Hub ti pa dé. A pa dátà rẹ mọ́."
 
 ; ---------------------------------------------------------------------------
 ; Upgrade lock fix (rc.7): the App closes to the system tray, so it is
@@ -187,19 +192,19 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File /r "${UNPACKED}/*.*"
 
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "DisplayName" "${APPNAME}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "DisplayVersion" "${APPVERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "Publisher" "${PUBLISHER}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "Comments" "${APPNAME} by ${PUBLISHER} - private gateway for Jael"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "DisplayIcon" "$INSTDIR\${EXENAME}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "URLInfoAbout" "https://otsi.cc"
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "EstimatedSize" ${ESTIMATEDSIZE_KB}
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "InstallDate" "${INSTALLDATE}"
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB" "NoRepair" 1
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "DisplayName" "${APPNAME}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "DisplayVersion" "${APPVERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "Comments" "${APPNAME} by ${PUBLISHER} - private gateway for Jael"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "DisplayIcon" "$INSTDIR\${EXENAME}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "URLInfoAbout" "https://otsi.cc"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "EstimatedSize" ${ESTIMATEDSIZE_KB}
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "InstallDate" "${INSTALLDATE}"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "NoRepair" 1
   FileOpen $4 "$INSTDIR\.nika-ai-hub-install" w
   FileWrite $4 "${APPNAME} ${APPVERSION} by ${PUBLISHER}"
   FileClose $4
@@ -228,35 +233,35 @@ Section "Install"
   FileOpen $3 "$INSTDIR\installer-language.txt" w
   FileWrite $3 $2
   FileClose $3
-  WriteRegStr HKCU "Software\NIKA AI HUB" "InstallerLanguage" $2
-  WriteRegDWORD HKCU "Software\NIKA AI HUB" "InstallerLanguageId" $LANGUAGE
+  WriteRegStr HKCU "Software\NIKA Hub" "InstallerLanguage" $2
+  WriteRegDWORD HKCU "Software\NIKA Hub" "InstallerLanguageId" $LANGUAGE
 
-  CreateShortcut "$DESKTOP\NIKA AI HUB.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}"
-  CreateDirectory "$SMPROGRAMS\NIKA AI HUB"
-  CreateShortcut "$SMPROGRAMS\NIKA AI HUB\NIKA AI HUB.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}"
-  CreateShortcut "$SMPROGRAMS\NIKA AI HUB\Uninstall.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${EXENAME}"
+  CreateShortcut "$DESKTOP\NIKA Hub.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}"
+  CreateDirectory "$SMPROGRAMS\NIKA Hub"
+  CreateShortcut "$SMPROGRAMS\NIKA Hub\NIKA Hub.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}"
+  CreateShortcut "$SMPROGRAMS\NIKA Hub\Uninstall.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${EXENAME}"
   ; In-app update runs Setup silently (/S), which skips the finish page
   ; and its "Start now" checkbox — so a silent install must relaunch the
   ; Hub itself, or the App closes for the update and never reopens.
   ; Data lives outside $INSTDIR and is preserved across the upgrade.
   ${If} ${Silent}
-    DetailPrint "Reopening NIKA AI HUB..."
+    DetailPrint "Reopening NIKA Hub..."
     Exec '"$INSTDIR\${EXENAME}"'
   ${EndIf}
 SectionEnd
 
 Section "Uninstall"
   Call un.CloseRunningHub
-  ; Safety: never RMDir /r a folder that is not a NIKA AI HUB install
+  ; Safety: never RMDir /r a folder that is not a NIKA Hub install
   ; (e.g. user pointed Setup at an existing unrelated folder).
   IfFileExists "$INSTDIR\.nika-ai-hub-install" un_marker_ok 0
-    MessageBox MB_OK|MB_ICONSTOP "This folder is not a NIKA AI HUB installation (marker missing). Uninstall stopped; nothing was deleted."
+    MessageBox MB_OK|MB_ICONSTOP "This folder is not a NIKA Hub installation (marker missing). Uninstall stopped; nothing was deleted."
     Abort
   un_marker_ok:
   ; App files only. Owner data (database, vault, Jael token) lives in
   ; the per-user app-data folder and is deliberately NOT deleted here.
   RMDir /r "$INSTDIR"
-  Delete "$DESKTOP\NIKA AI HUB.lnk"
-  RMDir /r "$SMPROGRAMS\NIKA AI HUB"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA AI HUB"
+  Delete "$DESKTOP\NIKA Hub.lnk"
+  RMDir /r "$SMPROGRAMS\NIKA Hub"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub"
 SectionEnd

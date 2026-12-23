@@ -34,5 +34,5 @@ else if(cmd==='restore'){
 else{const {db}=require('./server');const C=require('./core');
  if(cmd==='capacity')console.log(JSON.stringify(C.ledger(db),null,2));
  else if(cmd==='keys')console.log(db.prepare('SELECT provider_id,label,capacity_class,expires_at FROM provider_keys').all());
- else console.log({app:'NIKA AI HUB',tables:db.prepare("SELECT COUNT(*)c FROM sqlite_master WHERE type='table'").get().c,models:db.prepare('SELECT COUNT(*)c FROM models WHERE approved=1').get().c,presets:db.prepare('SELECT COUNT(*)c FROM catalog_presets').get().c,clients:db.prepare('SELECT name FROM clients').all()});
+ else console.log({app:'NIKA Hub',tables:db.prepare("SELECT COUNT(*)c FROM sqlite_master WHERE type='table'").get().c,models:db.prepare('SELECT COUNT(*)c FROM models WHERE approved=1').get().c,presets:db.prepare('SELECT COUNT(*)c FROM catalog_presets').get().c,clients:db.prepare('SELECT name FROM clients').all()});
  process.exit(0);}

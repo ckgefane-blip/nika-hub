@@ -1,5 +1,5 @@
 'use strict';
-/* NIKA AI HUB rc.49 — Routing 2.0 + Brain stages 1-3 integration layer.
+/* NIKA Hub rc.49 — Routing 2.0 + Brain stages 1-3 integration layer.
  * Wraps the pure cores (src/router2.js, src/brain.mjs) with persistence:
  * hub_* tables, quota buckets + leases, provider data-terms approval,
  * shadow-mode disagreement log, Brain supervision (10s cycle), voice and
