@@ -1,7 +1,8 @@
 'use strict';
 // NIKA Hub desktop shell: single instance, tray, menu, window state,
 // honest update check (no silent self-update; owner installs releases).
-const {app,BrowserWindow,Tray,Menu,nativeImage,shell,dialog,session}=require('electron');
+const {app,BrowserWindow,Tray,Menu,nativeImage,shell,dialog,session,clipboard}=require('electron');
+const {buildMenuTemplate}=require('./menu');
 const path=require('path'),fs=require('fs');
 const APP_VERSION=(()=>{try{return require('../package.json').version}catch{return app.getVersion()}})();
 /* rc.48 icon: packaged, electron/icon.png lives inside app.asar.
@@ -79,6 +80,103 @@ else{
      '(function(){var dl='+dl+';if(dl&&confirm('+msg+'+"\\n\\nOpen the download page now?"))window.open(dl,"_blank");else if(!dl)alert('+msg+');})()').catch(()=>{});}
    return r;}catch(e){console.log('Update check failed:',e.message);
    if(showResult&&win)win.webContents.executeJavaScript('alert("Could not check for updates — the Hub core is not answering yet. Try again in a moment.")').catch(()=>{});}}
+
+ // ---- rc.59 complete menu actions (real APIs / real UI clicks) ----
+ async function consoleToken(){try{return win?await win.webContents.executeJavaScript('window.__nikaConsoleToken||""'):''}catch{return ''}}
+ async function api(pathname,method,body){
+  const tok=await consoleToken();
+  const r=await fetch(URL+pathname,{method:method||'GET',
+   headers:{'X-NIKA-Console-Token':tok,'content-type':'application/json'},
+   body:body===undefined?undefined:JSON.stringify(body)});
+  const text=await r.text();let j=null;try{j=JSON.parse(text)}catch{}
+  if(!r.ok)throw new Error((j&&(j.message||j.error))||('HTTP '+r.status));
+  return j;}
+ function js(code){if(win&&!win.isDestroyed())return win.webContents.executeJavaScript(code).catch(e=>{console.log('menu js',e.message)});return Promise.resolve();}
+ function navigate(page){openConsole();return js('location.hash='+JSON.stringify('#/'+page)+';true');}
+ async function clickAct(page,act,delay){
+  await navigate(page);
+  await new Promise(r=>setTimeout(r,delay||650));
+  return js('(function(){var el=document.querySelector(\'[data-act="'+act+'"]\');if(el){el.click();return true}return false})()');}
+ function notice(title,message){if(win)dialog.showMessageBox(win,{icon:ICON_PATH,type:'info',title,message,buttons:['OK']}).catch(()=>{});}
+ function failNotice(title,e){if(win)dialog.showMessageBox(win,{type:'error',title,message:title,detail:String(e&&e.message||e),buttons:['OK']}).catch(()=>{});}
+ let menuState={theme:'system',brainPaused:false};
+ async function refreshMenu(){
+  let start=false;try{start=!!app.getLoginItemSettings().openAtLogin}catch{}
+  try{const st=await api('/api/menu/state');
+   menuState={theme:st.theme||'system',brainPaused:!!st.brain_paused};}catch{}
+  Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate(
+   {theme:menuState.theme,brainPaused:menuState.brainPaused,startWithWindows:start},menuActions)));}
+ const menuActions={
+  about:()=>{navigate('about');},
+  settings:()=>navigate('settings'),
+  setStartWithWindows:(on)=>{try{app.setLoginItemSettings({openAtLogin:on});}catch(e){failNotice('Start with Windows failed',e);}refreshMenu();},
+  restartGateway:async()=>{
+   try{const st=await api('/api/menu/state').catch(()=>({in_flight:0}));
+    if(st.in_flight>0){const r=await dialog.showMessageBox(win,{type:'warning',title:'Restart Gateway',
+      message:st.in_flight+' request(s) are in progress. Restart anyway?',
+      detail:'In-progress requests may fail. Your data, keys and settings are preserved.',
+      buttons:['Cancel','Restart'],defaultId:0,cancelId:0});
+     if(r.response!==1)return;}
+    await api('/api/restart','POST',{});
+    notice('Restart Gateway','Gateway restarting — the window reloads in a few seconds.');
+    setTimeout(()=>{if(win)win.webContents.reloadIgnoringCache();refreshMenu();},2500);
+   }catch(e){failNotice('Restart Gateway failed',e);}},
+  backup:()=>clickAct('settings','backup'),
+  restoreBackup:async()=>{
+   const r=await dialog.showMessageBox(win,{type:'warning',title:'Restore Backup',
+    message:'Restore a backup?',
+    detail:'You will choose the backup file and passphrase next, then type RESTORE. It applies on Hub restart; current data is kept as a pre-restore copy.',
+    buttons:['Cancel','Continue'],defaultId:0,cancelId:0});
+   if(r.response===1)clickAct('settings','restore');},
+  quit:()=>{quitting=true;app.quit();},
+  addProvider:()=>clickAct('providers','open-connect'),
+  addClient:()=>clickAct('clients','add-client'),
+  refreshModels:async()=>{try{notice('Refresh Models','Checking provider catalogues for new models…');
+    await api('/api/watchers/run','POST',{});await navigate('models');
+    notice('Refresh Models','Discovery check complete. New models wait for your approval on Models.');
+   }catch(e){failNotice('Refresh Models failed',e);}},
+  testConnections:async()=>{try{notice('Test Connections','Checking provider connections (no tokens spent)…');
+    const r=await api('/api/models/health/check','POST',{});
+    const s=r.summary||{};
+    notice('Test Connections','Checked '+(r.checked||0)+' models: '+(s.green||0)+' live, '+(s.yellow||0)+' unstable, '+(s.red||0)+' dead, '+(s.unknown||0)+' unknown.');
+    navigate('providers');
+   }catch(e){failNotice('Test Connections failed',e);}},
+  copyEndpoint:()=>{clipboard.writeText(URL);notice('Copy Endpoint','Copied: '+URL);},
+  setBrainPaused:async(on)=>{try{await api('/api/brain/pause','POST',{paused:on});
+    menuState.brainPaused=on;notice('Pause Brain',on?'Brain paused. Guardrails, routing and failover keep running.':'Brain resumed.');
+   }catch(e){failNotice('Pause Brain failed',e);}refreshMenu();},
+  navigate:(page)=>navigate(page),
+  toggleSidebar:()=>{openConsole();js('(function(){var sb=document.getElementById("sidebar");if(!sb)return false;var hidden=sb.style.display==="none";sb.style.display=hidden?"":"none";return true})()');},
+  setTheme:async(v)=>{try{await api('/api/settings','POST',{theme:v});menuState.theme=v;
+    if(win)win.webContents.reloadIgnoringCache();
+   }catch(e){failNotice('Theme failed',e);}setTimeout(refreshMenu,800);},
+  reload:()=>{if(win)win.webContents.reloadIgnoringCache();},
+  userGuide:()=>navigate('guide'),
+  tutorial:()=>clickAct('guide','guide-tour-start'),
+  keyboardShortcuts:()=>notice('Keyboard Shortcuts',
+   'Ctrl+, Settings\nCtrl+Q Quit\nCtrl+Z / Ctrl+Shift+Z Undo / Redo\nCtrl+X / C / V / A Cut / Copy / Paste / Select All\nCtrl+Shift+P Add Provider\nCtrl+Shift+C Add Client\nCtrl+Shift+M Refresh Models\nCtrl+Shift+T Test Connections\nCtrl+Shift+E Copy Endpoint\nCtrl+1 Overview · Ctrl+2 Live Traffic · Ctrl+3 Activity Log\nCtrl+B Toggle Sidebar\nCtrl++ / Ctrl+- / Ctrl+0 Zoom In / Out / Reset\nCtrl+R Reload\nCtrl+Shift+G User Guide\nCtrl+/ Keyboard Shortcuts\nCtrl+K Command palette'),
+  checkForUpdates:()=>checkUpdates(true),
+  openLogsFolder:async()=>{const dir=process.env.NIKA_DATA||app.getPath('userData');
+   try{fs.mkdirSync(dir,{recursive:true});}catch{}
+   const err=await shell.openPath(dir);if(err)failNotice('Open Logs Folder failed',new Error(err+' ('+dir+')'));},
+  exportDiagnostics:async()=>{try{const tok=await consoleToken();
+    const r=await fetch(URL+'/api/diagnostics/bundle',{headers:{'X-NIKA-Console-Token':tok}});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const text=await r.text();
+    const save=await dialog.showSaveDialog(win,{title:'Export Diagnostics',
+     defaultPath:'nika-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});
+    if(save.canceled||!save.filePath)return;
+    fs.writeFileSync(save.filePath,text);
+    notice('Export Diagnostics','Saved scrubbed diagnostics to '+save.filePath+'\nNo keys, tokens, credentials or message content included.');
+   }catch(e){failNotice('Export Diagnostics failed',e);}},
+  reportProblem:async()=>{const detail='NIKA Hub v'+APP_VERSION+'\nGateway: '+URL+
+    '\n\nDescribe the problem, what you clicked, and any Activity Log error. '+
+    'Export Diagnostics (Help menu) creates a scrubbed file you can share — it contains no keys, tokens or message content.';
+   const r=await dialog.showMessageBox(win,{icon:ICON_PATH,type:'info',title:'Report a Problem',
+    message:'Report a problem',detail,buttons:['Copy report details','Export diagnostics','Close'],defaultId:0,cancelId:2});
+   if(r.response===0){clipboard.writeText(detail);notice('Report a Problem','Report details copied — paste them to Awore / support.');}
+   else if(r.response===1)menuActions.exportDiagnostics();}
+ };
  // Cache purge on upgrade: stale UI cache must never keep a flawed old
  // view. Only HTTP/code caches are cleared; owner data, vault, settings
  // and localStorage (theme + language) are preserved.
@@ -131,17 +229,7 @@ else{
     {type:'separator'},
     {label:'Quit (stops Hub)',click:()=>{quitting=true;app.quit();}}]));
    tray.on('click',()=>{win&&win.isVisible()?win.hide():openConsole();});}catch(e){console.log('Tray unavailable:',e.message);}
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-   {label:'Gateway',submenu:[
-    {label:'Open console',click:openConsole},
-    {label:'Check for updates',click:()=>checkUpdates(true)},
-    {type:'separator'},
-    {label:'Quit',accelerator:'CmdOrCtrl+Q',click:()=>{quitting=true;app.quit();}}]},   {label:'Help',submenu:[
-    {label:'Install guide',click:()=>openHelpFile('INSTALL.md','Install guide')},
-    {label:'Vet-once checklist',click:()=>openHelpFile(path.join('docs','VET-ONCE.md'),'Vet-once checklist')},
-    {label:'Production audit',click:()=>openHelpFile(path.join('docs','AUDIT-PRODUCTION.md'),'Production audit')},{type:'separator'},{label:'About NIKA Hub (OTSI Ltd)',click:()=>dialog.showMessageBox(win,{icon:ICON_PATH,type:'info',title:'About NIKA Hub',message:'NIKA Hub v'+APP_VERSION,detail:'Publisher: OTSI Ltd\nPrivate gateway for Jael. Local installation, loopback only, no telemetry.',buttons:['OK']})}]},
-
-   {label:'View',submenu:[{label:'Reload',accelerator:'CmdOrCtrl+R',click:()=>{if(win)win.webContents.reloadIgnoringCache();}},{type:'separator'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
+  await refreshMenu();
   checkUpdates(false);
   let healthFails=0,restarting=false;
   setInterval(async ()=>{ if(quitting||restarting)return;
