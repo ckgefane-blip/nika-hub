@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.64"
+!define APPVERSION "1.0.0-rc.65"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 370432
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.64"
-VIFileVersion "1.0.0.64"
+VIProductVersion "1.0.0.65"
+VIFileVersion "1.0.0.65"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -53,6 +53,7 @@ VIAddVersionKey "ProductVersion" "${APPVERSION}"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
 
 !define MUI_ABORTWARNING
+!define MUI_CUSTOMFUNCTION_GUIINIT UpdateGUIInit
 ; rc.63 /UPDATE mode (bell update, Antigravity-style): Setup window shows
 ; only "Installing, please wait..." + progress bar, closes the Hub,
 ; installs, relaunches the Hub, then closes itself. No welcome/directory/
@@ -199,14 +200,49 @@ Function .onInit
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
-    SetAutoClose true
+  ${EndIf}
+  ; rc.65: an OLD installed Hub (<=rc.62) launches the bell update
+  ; SILENTLY (/S, hidden waiter) — that code cannot be changed after
+  ; the fact, and the owner saw the old invisible update. So Setup
+  ; itself converts a silent launch OVER AN EXISTING INSTALL into the
+  ; visible update window: un-silence, skip welcome/directory/finish,
+  ; show "Installing, please wait..." + progress, relaunch, auto-close.
+  ; A silent FRESH install (no existing install) stays silent.
+  ${If} $UpdateMode == 0
+  ${AndIf} ${Silent}
+    ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIKA Hub" "InstallLocation"
+    ${If} $1 == ""
+      StrCpy $1 "$LOCALAPPDATA\Programs\NIKA AI HUB"
+    ${EndIf}
+    IfFileExists "$1\.nika-ai-hub-install" 0 silent_fresh
+      StrCpy $UpdateMode 1
+      SetSilent normal
+      StrCpy $INSTDIR $1
+    silent_fresh:
   ${EndIf}
   ${If} $UpdateMode == 1
+    SetAutoClose true
+    ; Preserve the owner's installer language (no language dialog in
+    ; update mode; without this the section would rewrite it to "en").
+    ReadRegDWORD $0 HKCU "Software\NIKA Hub" "InstallerLanguageId"
+    ${If} $0 != 0
+      StrCpy $LANGUAGE $0
+    ${EndIf}
     ; Window first (instfiles page), Hub closes inside the section with
     ; progress visible — owner sees App close, Setup progress, reopen.
   ${Else}
     !insertmacro MUI_LANGDLL_DISPLAY
     Call CloseRunningHub
+  ${EndIf}
+FunctionEnd
+
+; rc.65: old launchers start Setup with a HIDDEN window style, which
+; would keep even the un-silenced update window invisible. Force the
+; Setup window visible + foreground in update mode.
+Function UpdateGUIInit
+  ${If} $UpdateMode == 1
+    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)'
+    BringToFront
   ${EndIf}
 FunctionEnd
 
