@@ -1174,8 +1174,7 @@ async function probeModelHealth(reason='manual'){
     const isCf=provId==='cloudflare'||/api\.cloudflare\.com/.test(prov.base_url);
     const listUrl=isCf?prov.base_url.replace(/\/$/,'').replace(/\/ai\/v1$/,'/ai/models/search')
      :prov.base_url.replace(/\/$/,'')+'/models';
-    const r=await fetch(listUrl,
-     {headers,signal:AbortSignal.timeout(8000)});
+    const r=await PIN.pinnedFetch(listUrl,{method:'GET',headers,signal:AbortSignal.timeout(8000),timeout:8000},(ms[0]&&ms[0].capacity_class==='local')||/127\.0\.0\.1|localhost/.test(prov.base_url));
     const j=await r.json().catch(()=>({}));
     if(!(r.status>=200&&r.status<300)){errStatus=r.status;errMsg=j.error?.message||('upstream '+r.status);}
     else{const raw=(isCf?(j.result||[]):(j.data||j.models||[])).map(x=>typeof x==='string'?x:(x.id||x.name)).filter(Boolean);
@@ -1354,7 +1353,7 @@ route('POST','/api/discover',async(req,res)=>{const b=await body(req);const prov
   const isCf=prov.id==='cloudflare'||/api\.cloudflare\.com/.test(prov.base_url);
   const listUrl=isCf?prov.base_url.replace(/\/$/,'').replace(/\/ai\/v1$/,'/ai/models/search')
    :prov.base_url.replace(/\/$/,'')+'/models';
-  const r=await fetch(listUrl,{headers:key?GW.providerAuthHeaders(prov.id,C.dec(vkey,key.secret_enc)):{}});
+  const r=await PIN.pinnedFetch(listUrl,{method:'GET',headers:key?GW.providerAuthHeaders(prov.id,C.dec(vkey,key.secret_enc)):{}},prov.base_url.includes('127.0.0.1')||prov.base_url.includes('localhost'));
   const j=await r.json();let added=0;
   const preset=db.prepare('SELECT capacity_class FROM catalog_presets WHERE id=?').get(prov.id);
   const listed=isCf?(j.result||[]).map(m=>({id:m.name||m.id})):(j.data||j.models||[]);
@@ -1497,7 +1496,7 @@ route('POST','/api/models/manual',async(req,res)=>{const b=await body(req);
  const headers=keyPlainHeaders(providerId,b,existingKey);const keyPlain=b.api_key||(existingKey?C.dec(vkey,existingKey.secret_enc):null);
  const isCf=providerId==='cloudflare'||/api\.cloudflare\.com/.test(baseUrl);
  const listUrl=isCf?baseUrl.replace(/\/$/,'').replace(/\/ai\/v1$/,'/ai/models/search'):baseUrl.replace(/\/$/,'')+'/models';
- try{const r=await fetch(listUrl,{headers,signal:AbortSignal.timeout(15000)});
+ try{const r=await PIN.pinnedFetch(listUrl,{method:'GET',headers,signal:AbortSignal.timeout(15000),timeout:15000},isLocal);
   const j=await r.json().catch(()=>({}));
   if(r.ok){const listed=isCf?(j.result||[]).map(m=>({id:m.name||m.id})):(j.data||j.models||[]);
    discoveredRaw=listed.find(m=>typeof m==='object'&&m.id===upstream)||null;
@@ -1506,8 +1505,8 @@ route('POST','/api/models/manual',async(req,res)=>{const b=await body(req);
    else test={ok:false,method:'models-list',detail:'Provider answered but does not list "'+upstream+'". Check the model ID spelling. Listed sample: '+ids.slice(0,8).join(', ')};}
   else if(r.status===401||r.status===403)test={ok:false,method:'models-list',detail:'Provider rejected the key ('+r.status+'). Check the whole key was copied.'};
   else{ // /models unsupported: chat ping
-   const r2=await fetch(baseUrl.replace(/\/$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',...headers},signal:AbortSignal.timeout(30000),
-    body:JSON.stringify({model:upstream,messages:[{role:'user',content:'Reply with OK'}],max_tokens:5})});
+   const r2=await PIN.pinnedFetch(baseUrl.replace(/\/$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',...headers},signal:AbortSignal.timeout(30000),timeout:30000,
+    body:JSON.stringify({model:upstream,messages:[{role:'user',content:'Reply with OK'}],max_tokens:5})},isLocal);
    const j2=await r2.json().catch(()=>({}));
    test=r2.ok?{ok:true,method:'chat-ping',detail:'Model answered a test message'}:{ok:false,method:'chat-ping',detail:j2.error?.message||('Provider returned '+r2.status)};}
  }catch(e){test={ok:false,method:'network',detail:String(e.message).slice(0,300)};}
@@ -2220,7 +2219,7 @@ async function testAndDiscover(prov,keyRow,capacityClass){
  const isCf=prov.id==='cloudflare'||/api\.cloudflare\.com/.test(prov.base_url);
  const listUrl=isCf?prov.base_url.replace(/\/$/,'').replace(/\/ai\/v1$/,'/ai/models/search')
   :prov.base_url.replace(/\/$/,'')+'/models';
- const r=await fetch(listUrl,{headers,signal:AbortSignal.timeout(15000)});
+ const r=await PIN.pinnedFetch(listUrl,{method:'GET',headers,signal:AbortSignal.timeout(15000),timeout:15000},prov.base_url.includes('127.0.0.1')||prov.base_url.includes('localhost'));
  const j=await r.json().catch(()=>({}));
  if(!r.ok){if(keyRow&&keyRow.id)db.prepare('UPDATE provider_keys SET last_test_at=?,last_test_ok=0,last_error=? WHERE id=?')
    .run(now(),String(j.errors?.[0]?.message||j.error?.message||('upstream '+r.status)).slice(0,300),keyRow.id);
@@ -2512,12 +2511,12 @@ route('POST','/api/update/apply',async(req,res)=>{
   return err(res,400,'no_checksum','Update manifest has no SHA-256 checksum, so the download cannot be verified. Nothing was downloaded or installed.');
  let buf;
  try{setProgress('downloading',0,'Downloading update '+chk.latest+'…',{version:chk.latest,total:+chk.size||0});
-  const r=await fetch(chk.download_url,{signal:AbortSignal.timeout(300000)});
+  const r=await PIN.pinnedFetch(chk.download_url,{method:'GET',signal:AbortSignal.timeout(300000),timeout:300000},/127\.0\.0\.1|localhost/.test(chk.download_url));
   if(!(r.status>=200&&r.status<300)){setProgress('error',0,'Download failed (server answered '+r.status+').');
    return err(res,502,'download_failed','Update download failed (server answered '+r.status+'). Your current version is untouched.');}
   const total=+r.headers.get('content-length')||+chk.size||0;
-  if(r.body&&r.body.getReader){const reader=r.body.getReader();const chunks=[];let got=0;
-   for(;;){const{done,value}=await reader.read();if(done)break;chunks.push(value);got+=value.length;
+  if(r.body){const chunks=[];let got=0;
+   for await(const value of r.body){chunks.push(value);got+=value.length;
     setProgress('downloading',total?got/total*100:0,'Downloading update '+chk.latest+'… '+(total?Math.round(got/total*100)+'%':''),{downloaded:got,total});}
    buf=Buffer.concat(chunks.map(c=>Buffer.from(c)));}
   else buf=Buffer.from(await r.arrayBuffer());
@@ -3122,7 +3121,7 @@ async function testOneKey(prov,keyRow){
   const isCf=prov.id==='cloudflare'||/api\.cloudflare\.com/.test(prov.base_url);
   const listUrl=isCf?prov.base_url.replace(/\/$/,'').replace(/\/ai\/v1$/,'/ai/models/search')
    :prov.base_url.replace(/\/$/,'')+'/models';
-  const r=await fetch(listUrl,{headers,signal:AbortSignal.timeout(15000)});
+  const r=await PIN.pinnedFetch(listUrl,{method:'GET',headers,signal:AbortSignal.timeout(15000),timeout:15000},prov.base_url.includes('127.0.0.1')||prov.base_url.includes('localhost'));
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw Object.assign(
    new Error(j.errors?.[0]?.message||j.error?.message||('upstream '+r.status)),

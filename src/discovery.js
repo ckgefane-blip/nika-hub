@@ -2,7 +2,8 @@
 // Discovery watchers: catalog diff, provider /models diff, official-page hash diff.
 // Proposals carry evidence + reliability score, deduped by model_id+evidence hash.
 const crypto=require('crypto');
-const {PRESETS}=require('./catalog');const GW=require('./gateway');const H=require('./hero');
+const {PRESETS}=require('./catalog');const GW=require('./gateway');const H=require('./hero');const PIN=require('./pinned');
+const pinnedImpl=(url,opts={})=>PIN.pinnedFetch(url,{method:'GET',...opts},/127\.0\.0\.1|localhost/.test(String(url)));
 const hash=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
 const now=()=>new Date().toISOString();
 const id=()=>crypto.randomUUID();
@@ -44,7 +45,7 @@ function watchCatalog(db){
  setSetting(db,'watch_catalog_last',now());
  return {checked:PRESETS.length,changed,proposals_added:added};}
 // 2) Provider /models diff for every configured provider.
-async function watchProviderModels(db,{fetchImpl=fetch,decKey=null,ssrfCheck=null}={}){
+async function watchProviderModels(db,{fetchImpl=pinnedImpl,decKey=null,ssrfCheck=null}={}){
  let checked=0,added=0,errors=[];
  const providers=db.prepare('SELECT * FROM providers WHERE enabled=1').all();
  for(const prov of providers){checked++;
@@ -88,7 +89,7 @@ async function watchProviderModels(db,{fetchImpl=fetch,decKey=null,ssrfCheck=nul
  setSetting(db,'watch_models_last',now());
  return {providers_checked:checked,proposals_added:added,errors};}
 // 3) Official pages fetch + hash diff (docs/pricing pages from catalog presets).
-async function watchOfficialPages(db,{fetchImpl=fetch,limit=92}={}){
+async function watchOfficialPages(db,{fetchImpl=pinnedImpl,limit=92}={}){
  let checked=0,changed=0,errors=[];
  const presets=db.prepare("SELECT * FROM catalog_presets WHERE docs_url!='' ORDER BY verified DESC LIMIT ?").all(limit);
  for(const p of presets){checked++;const key='watch_page_'+p.id;

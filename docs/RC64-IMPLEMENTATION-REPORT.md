@@ -11,3 +11,4 @@ rc64 7/7, rc54 6, rc55 12, rc57 22, rc58 16, rc59 15, rc60 16, rc61 7, rc62 7, r
 Legacy triage: harness cookie auth; exact-model assertions updated to owner exact-pin fail-closed (no substitution).
 ## Limits
 Windows install/upgrade + real Claude vet on owner PC; unsigned; legacy UI inline handlers degraded under CSP (deprecated); style-src unsafe-inline remains; F-20 monolith deferred.
+Final verification fix: SSRF pinned-IP now also covers provider health/discovery/manual-test, discovery/official-page watchers, update manifest/download (was check-then-fetch DNS-rebinding gap). rc64 suite 8/8.

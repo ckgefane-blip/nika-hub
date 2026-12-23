@@ -18,6 +18,13 @@ await t('SSRF private/metadata/numeric blocked, loopback only when allowed',asyn
   await assert.rejects(()=>PIN.resolveValidated('http://127.0.0.1:9/'),/private/);
   const ok=await PIN.resolveValidated('http://127.0.0.1:9/',true);
   assert.equal(ok.address,'127.0.0.1');});
+await t('SSRF pinned on provider/discovery/update paths, no check-then-fetch',()=>{
+  const srv=fs.readFileSync(path.join(ROOT,'src/server.js'),'utf8');
+  const disc=fs.readFileSync(path.join(ROOT,'src/discovery.js'),'utf8');
+  const wave=fs.readFileSync(path.join(ROOT,'src/wave4.js'),'utf8');
+  assert.ok((srv.match(/PIN\.pinnedFetch/g)||[]).length>=7);
+  assert.ok(!/await fetch\(listUrl/.test(srv)&&!/await fetch\(chk\.download_url/.test(srv));
+  assert.ok(disc.includes('fetchImpl=pinnedImpl')&&wave.includes('PIN.pinnedFetch'));});
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'nika64-'));
 const data=path.join(tmp,'data');fs.mkdirSync(data,{recursive:true});
 const upstream=http.createServer((req,res)=>{

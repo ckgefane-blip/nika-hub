@@ -47,8 +47,10 @@ async function pinnedFetch(url,opts={},allowLocal=false,redirects=0){
     const next=new URL(res.headers.location,u).href;
     const method=res.statusCode===303?'GET':(opts.method||'POST');
     return pinnedFetch(next,{...opts,method,body:method==='GET'?undefined:opts.body},allowLocal,redirects+1);}
-  return {status:res.statusCode,
+  let bufP=null;const arrayBuffer=()=>bufP||(bufP=(async()=>{const chunks=[];for await(const c of res)chunks.push(c);return Buffer.concat(chunks);})());
+  return {status:res.statusCode,ok:res.statusCode>=200&&res.statusCode<300,
     headers:{get:n=>{const v=res.headers[String(n).toLowerCase()];return Array.isArray(v)?v.join(', '):(v??null);}},
-    body:res,
-    async arrayBuffer(){const chunks=[];for await(const c of res)chunks.push(c);return Buffer.concat(chunks);}};}
+    body:res,arrayBuffer,
+    async text(){return (await arrayBuffer()).toString('utf8');},
+    async json(){return JSON.parse((await arrayBuffer()).toString('utf8'));}};}
 module.exports={isPrivateIp,isLoopIp,resolveValidated,pinnedFetch};

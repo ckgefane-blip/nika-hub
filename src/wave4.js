@@ -2,7 +2,7 @@
 // Wave 4 helpers: circuit breaker (persisted), local-client detection,
 // MCP tool definitions, Prometheus metrics, honest update check.
 const fs=require('fs'),path=require('path'),os=require('os');
-const AC=require('./autoclients');
+const AC=require('./autoclients');const PIN=require('./pinned');
 
 // ---- Circuit breaker, persisted in settings (survives restart) ----
 function circuits(db){try{return JSON.parse(db.prepare("SELECT v FROM settings WHERE k='circuit_state'").get()?.v||'{}')}catch{return{}}}
@@ -88,7 +88,7 @@ function semverCmp(a,b){const pa=String(a).replace(/^v/,'').split('-')[0].split(
  const ra=String(a).includes('-'),rb=String(b).includes('-');
  if(ra&&!rb)return -1;if(!ra&&rb)return 1;
  return String(a).localeCompare(String(b));}
-async function checkUpdate(currentVersion,manifestUrl,fetchImpl=fetch){
+async function checkUpdate(currentVersion,manifestUrl,fetchImpl=(url,opts)=>PIN.pinnedFetch(url,{method:'GET',...opts},/127\.0\.0\.1|localhost/.test(String(url)))){
  const url=manifestUrl||process.env.NIKA_UPDATE_URL;
  if(!url)return {status:'not_set',current:currentVersion,
   message:'No update feed is set yet. To enable update checks: open Settings & System, paste your update manifest URL (a small JSON file with version, download link and notes), click Save update feed, then Check for updates. Nothing is ever downloaded automatically.'};
