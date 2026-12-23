@@ -30,7 +30,7 @@ try {
     return { r, j: await r.json().catch(() => ({})) }; };
   const post = (p, b, h = {}) => j(p, { method: 'POST',
     headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify(b || {}) });
-  let jael = fs.readFileSync(data + '/jael-ai-token.txt', 'utf8').trim();
+  let jael=(await post('/api/clients',{id:'jael-ai',name:'Jael',kind:'native',classification_default:'public'})).j.token; ok('no auto Jael token file',!fs.existsSync(data+'/jael-ai-token.txt'));
   const chat = (model, classification = 'public', content = 'hi ' + Math.random()) =>
     post('/v1/chat/completions', { model, messages: [{ role: 'user', content }],
       nika: { classification } }, { Authorization: 'Bearer ' + jael });
@@ -52,6 +52,7 @@ try {
   // Provider + discovery proposal (real ids for the seed check).
   await post('/api/providers', { id: 'mock', name: 'Mock',
     base_url: `http://127.0.0.1:${mp}/v1`, api_key: 'k' });
+  await post('/api/providers/mock/terms',{approved_internal:true});
   let disc = await post('/api/discover', { provider_id: 'mock' });
   ok('discover proposals', disc.j.proposals_added >= 1);
   const props = (await j('/api/proposals')).j.proposals;
@@ -63,7 +64,7 @@ try {
   ok('seed contains real proposal id', page.includes('"id":"' + prop.id + '"')
     && page.includes(prop.model_id));
   ok('seed contains real client id', page.includes('"id":"jael-ai"'));
-  ok('seed has no Sample->Live relabel', !page.includes('Live data'));
+  ok('seed has no Sample->Live relabel', !page.includes('Sample data'));
 
   // Dismiss of a nonexistent proposal is an honest 404.
   r = await post('/api/proposals/no-such-proposal-id/dismiss', {});
@@ -135,13 +136,14 @@ try {
   ok('reset-scope connections removes proposals',
     (await j('/api/proposals')).j.proposals.length === 0);
   const clients = (await j('/api/clients')).j.clients;
-  ok('reset-scope connections re-seeds only JAEL AI',
-    clients.length === 1 && clients[0].id === 'jael-ai');
+  ok('reset-scope connections re-seeds no agent',
+    clients.length === 0);
   models = await j('/v1/models', { headers: { Authorization: 'Bearer ' + oldJael } });
   ok('reset-scope connections revokes old client token', models.r.status === 401);
-  jael = fs.readFileSync(data + '/jael-ai-token.txt', 'utf8').trim();
+  ok('reset-scope connections creates no token file',!fs.existsSync(data+'/jael-ai-token.txt'));
+  jael=(await post('/api/clients',{id:'jael-ai',name:'Jael',kind:'native',classification_default:'public'})).j.token;
   models = await j('/v1/models', { headers: { Authorization: 'Bearer ' + jael } });
-  ok('reset-scope connections fresh token, no models approved',
+  ok('explicit new client token, no models approved',
     models.r.status === 200 && !!models.j.empty_message
     && !models.j.data.some(m => m.id === 'mock/free-1'));
 

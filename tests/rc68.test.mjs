@@ -11,7 +11,7 @@ t('installer Banner pop-up in update mode, destroyed before relaunch',()=>{
   const nsi=read('electron/installer.nsi');
   assert.ok(nsi.includes('Banner::show /NOUNLOAD "NIKA Hub update'));
   assert.ok((nsi.match(/Banner::destroy/g)||[]).length>=3);
-  assert.ok(nsi.indexOf('Banner::show')<nsi.indexOf('Call CloseRunningHub\n  SetOutPath'));
+  assert.ok(nsi.indexOf('Banner::show')<nsi.indexOf('unlock_loop:'));assert.ok(nsi.includes('Rename "$INSTDIR\\${EXENAME}"'));
 });
 t('force-show repeated GUIInit+PRE+section, restore+topmost+foreground',()=>{
   const nsi=read('electron/installer.nsi');

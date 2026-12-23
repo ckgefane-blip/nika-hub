@@ -1,15 +1,10 @@
 'use strict';
-// Automated Local Client connection (owner directive 2026-12-19): on first
-// launch — and whenever a new client appears later — Hub detects every
-// known AI client on this machine, registers it, issues a scoped Hub token
-// (never a provider key), writes the Hub endpoint into the client's own
-// config backup-first, verifies, and rolls back on failure. No manual
-// per-machine process. Truthful status per client:
-//   detected (installed, no usable model yet — NEVER shown Connected) |
-//   connected (only after provider key tested + model Added + config
-//   written/verified) | needs_manual | not_installed | disconnected
-// Idempotent: re-runs reuse a still-valid token already in the config and
-// never duplicate entries or overwrite the original .nika-backup.
+// Agent opt-in lifecycle (owner policy 2026-12-23): Hub auto-detects
+// supported agents read-only. Detection never registers, issues a token,
+// writes config, restores config, or marks an agent Connected. Only an
+// individual owner Configure preview + confirmation may configure that
+// one agent, backup-first, preserving native auth/subscriptions/settings.
+// Connected requires current successful real-request evidence.
 const fs=require('fs'),path=require('path'),os=require('os'),crypto=require('crypto'),{execFileSync}=require('child_process');
 const {hash}=require('./core');
 const {GET_KEY_URLS}=require('./catalog');
@@ -25,20 +20,19 @@ const RECOMMENDED_PROVIDERS=[
 function providerFields(def){
  return {provider_choice:'any',
   recommended_providers:RECOMMENDED_PROVIDERS.map(p=>({...p}))};}
-function detectedDetail(def,opts={},restored=false){
- const head=(restored?'Original config restored — Hub had pointed this client at itself before any model was ready. ':'')
-  +'Detected on this PC — not connected yet. ';
- const flow=opts.hasProviderKey
-  ?'Your provider key is saved and tested. Next: Add a model (Discovery proposal or + Add model) — only then does this client become Connected automatically.'
-  :'Choose a provider — any approved provider/model works for this client (free, limited-time, paid within your ceiling, or local; not one specific provider). Recommended free starting points: Google, Groq, OpenRouter, Mistral or Cerebras. Get an API key from the provider you choose, paste it in Providers & Keys, Connect & test — Hub discovers models — then Add a model. Only then does this client become Connected automatically.';
- const manual=def.format==='manual'?' After a model is ready, one manual step remains for this client (see below).':'';
- return head+flow+manual+' Until then it keeps working exactly as before; its config is untouched.';}
+function detectedDetail(def,opts={}){
+ return 'Detected — not configured. Hub has not registered this agent, issued it a token, or touched its config. Use its own Configure button to preview the exact change; nothing is written unless you confirm. Any approved provider/model works for this agent. Connected appears only after a successful real request.';}
 
 const MODEL='auto:free-first';
 // Formats that REPLACE the client's model endpoint. Rewriting these while
 // Hub has no usable approved model hijacks a working client (rc.16 lesson:
 // Claude Code broke). MCP-only formats only ADD Hub tools, never reroute.
 const MODEL_FORMATS=new Set(['claude-settings','codex-toml','opencode','continue','aider-yaml']);
+const AGENT_LIFECYCLES=['not_detected','detected_not_configured','configuration_pending','configured_not_verified','connected','configuration_error','disconnected'];
+const AGENT_LIFECYCLE_LABELS={not_detected:'Not detected',detected_not_configured:'Detected — not configured',configuration_pending:'Configuration pending',configured_not_verified:'Configured — not verified',connected:'Connected — verified by successful real request',configuration_error:'Configuration error',disconnected:'Disconnected'};
+function lifecycleFields(lifecycle){return {lifecycle,status:lifecycle,status_label:AGENT_LIFECYCLE_LABELS[lifecycle]||lifecycle,
+ legacy_status:lifecycle==='connected'?'connected':lifecycle==='disconnected'?'disconnected':lifecycle==='not_detected'?'not_installed':lifecycle==='configuration_error'?'needs_manual':'detected'};}
+function realRequestOk(opts,id){const v=(opts&&opts.realRequestOk)||{};return !!(v[id]===true||v[id]?.ok===true);}
 function dirs(home,platform,env=process.env){
  const own=home===os.homedir();
  const appData=own&&env.APPDATA?env.APPDATA:path.join(home,'AppData','Roaming');
@@ -216,15 +210,15 @@ function jaelResult(def,det,opts){
  const base={id:def.id,name:def.name,kind:def.kind,via:'native',...providerFields(def),
   installed:det.installed||!!hs?.last_seen,detection_evidence:det.evidence,searched:det.searched,
   binary_path:det.bin||null,last_seen:hs?.last_seen||null};
- if(hs?.last_seen&&hs.token_valid)return {...base,installed:true,status:'connected',next_action:'none',
+ if(hs?.last_seen&&hs.token_valid&&realRequestOk(opts,def.id))return {...base,installed:true,...lifecycleFields('connected'),next_action:'none',
   detail:'Client #1 native — real Jael handshake recorded ('+hs.last_seen+') with a valid Hub token.'+
    (opts.hasApprovedModel===false?' No usable model is approved yet, so requests will wait for Add model.':' Approved model ready.')};
- if(det.installed)return {...base,status:'detected',
-  next_action:opts.hasApprovedModel===false?(opts.hasProviderKey?'add_model':'get_api_key'):'handshake',
+ if(det.installed||hs?.last_seen)return {...base,installed:true,...lifecycleFields(hs?.last_seen&&hs.token_valid?'configured_not_verified':'detected_not_configured'),
+  next_action:'configure',
   detail:'Client #1 native — Jael app detected on this PC, but it has not connected to Hub yet. '+
    (opts.hasApprovedModel===false?detectedDetail(def,opts)
-    :'Open Jael and connect it with the Hub endpoint + Jael API key; only its real handshake/token use makes it Connected.')};
- return {...base,status:'not_installed',next_action:'none',
+    :'Open Jael and connect it with the Hub endpoint + Jael API key; only a successful real Jael request makes it Connected.')};
+ return {...base,...lifecycleFields('not_detected'),next_action:'none',
   detail:'Client #1 native — Jael app not detected on this PC and no Jael handshake has reached Hub. It becomes Detected when installed, and Connected only after Jael itself connects with its Hub token. Remember: any approved provider/model works for Jael (recommended free starting points: Google, Groq, OpenRouter, Mistral or Cerebras).'};}
 function stripJsonc(s){let out='',i=0,inStr=false,esc=false;
  while(i<s.length){const c=s[i],n=s[i+1];
@@ -283,7 +277,8 @@ function configPointsAtHub(text,base){return !!text&&text.includes(base);}
 
 const getS=(db,k)=>db.prepare('SELECT v FROM settings WHERE k=?').get(k)?.v;
 const setS=(db,k,v)=>db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,String(v));
-function autoEnabled(db){return getS(db,'auto_configure_clients')==='1'&&getS(db,'auto_configure_opt_in')==='1';} // user choice law: OFF unless owner explicitly opted in
+function autoEnabled(db){return false;} // legacy flags are ignored: no automatic configuration path exists
+function legacyAutoFlags(db){return {auto_configure_clients:getS(db,'auto_configure_clients')||null,auto_configure_opt_in:getS(db,'auto_configure_opt_in')||null,ignored:true};}
 function loadState(db){try{return JSON.parse(getS(db,'auto_clients_state')||'{}')}catch{return{}}}
 function saveState(db,st){setS(db,'auto_clients_state',JSON.stringify(st));}
 function tokenValid(db,clientId,token){if(!token)return false;
@@ -299,53 +294,121 @@ function ensureClient(db,def,configPath){
  return db.prepare('SELECT * FROM clients WHERE id=?').get(def.id);}
 function backupOnce(target){
  const bak=target+'.nika-backup',absent=target+'.nika-backup.absent';
- if(fs.existsSync(bak)||fs.existsSync(absent))return fs.existsSync(bak)?bak:null;
- if(fs.existsSync(target)){fs.copyFileSync(target,bak);return bak;}
- fs.mkdirSync(path.dirname(target),{recursive:true});
- fs.writeFileSync(absent,'Config file did not exist before NIKA Hub auto-configuration. Rollback deletes the created file.\n');
+ let existing='';try{existing=fs.readFileSync(target,'utf8')}catch{}
+ const hubManaged=/nika_[A-Za-z0-9_-]{16,}|NIKA Hub \(managed\)|nika-hub/.test(existing);
+ if(fs.existsSync(target)){
+  if(!hubManaged)fs.copyFileSync(target,bak);
+  else if(!fs.existsSync(bak)&&!fs.existsSync(absent))fs.copyFileSync(target,bak);
+  try{fs.copyFileSync(target,target+'.nika-backup-'+new Date().toISOString().replace(/[:.]/g,'-'));}catch{}
+  return bak;}
+ if(!fs.existsSync(bak)&&!fs.existsSync(absent)){
+  fs.mkdirSync(path.dirname(target),{recursive:true});
+  fs.writeFileSync(absent,'Config file did not exist before owner-confirmed NIKA Hub configuration. Rollback removes Hub entries and deletes the created file if nothing else remains.\n');}
  return null;}
-function rollbackFile(target){const bak=target+'.nika-backup',absent=target+'.nika-backup.absent';
+function stripHubConfig(def,text,backupText){
+ if(!text)return backupText||'';
+ try{
+  if(def?.format==='codex-toml'||/\[model_providers\.nika-hub\]/.test(text)){
+   let s=text.replace(/# >>> NIKA Hub \(managed\)[\s\S]*?# <<< NIKA Hub \(managed\)\n?/g,'');
+   const bm=String(backupText||'').match(/^\s*model\s*=.*$/m),bp=String(backupText||'').match(/^\s*model_provider\s*=.*$/m);
+   if(bm&&!/^\s*model\s*=/m.test(s))s=bm[0]+'\n'+s;
+   if(bp&&!/^\s*model_provider\s*=/m.test(s))s=bp[0]+'\n'+s;
+   return s.replace(/\n{3,}/g,'\n\n');}
+  if(def?.format==='aider-yaml'){
+   let s=text.replace(/# >>> NIKA Hub \(managed\)[\s\S]*?# <<< NIKA Hub \(managed\)\n?/g,'');
+   for(const k of ['openai-api-base','openai-api-key','model']){
+    const bm=String(backupText||'').match(new RegExp('^'+k+'\\s*:.*$','m'));
+    if(bm&&!new RegExp('^'+k+'\\s*:','m').test(s))s+=bm[0]+'\n';}
+   return s;}
+  const j=parseJson(text),b=backupText?parseJson(backupText):{};
+  if(j.env){for(const k of ['ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_MODEL']){
+    if(b.env&&k in b.env)j.env[k]=b.env[k];else delete j.env[k];}
+   if(!Object.keys(j.env).length)delete j.env;}
+  for(const k of ['mcpServers','servers'])if(j[k]){delete j[k]['nika-hub'];if(!Object.keys(j[k]).length)delete j[k];}
+  if(j.provider){delete j.provider['nika-hub'];if(b.model)j.model=b.model;else if(j.model==='nika-hub/'+MODEL)delete j.model;
+   if(!Object.keys(j.provider).length)delete j.provider;}
+  if(Array.isArray(j.models)){j.models=j.models.filter(m=>m&&m.title!=='NIKA Hub');
+   const bm=(b.models||[]).find(m=>m&&m.title==='NIKA Hub');if(bm)j.models.unshift(bm);}
+  return JSON.stringify(j,null,2)+'\n';
+ }catch{return backupText||text;}}
+function rollbackFile(target,def){
+ const bak=target+'.nika-backup',absent=target+'.nika-backup.absent';
+ let current='';try{current=fs.readFileSync(target,'utf8')}catch{}
+ const backupText=fs.existsSync(bak)?fs.readFileSync(bak,'utf8'):'';
+ if(current&&def){
+  const merged=stripHubConfig(def,current,backupText);
+  const empty=!merged.trim()||merged.trim()==='{}';
+  if(empty&&fs.existsSync(absent)&&!backupText){try{fs.unlinkSync(target)}catch{}return {restored:'(created file removed; native edits preserved)'};}
+  fs.writeFileSync(target,merged,{mode:0o600});
+  return {restored:fs.existsSync(bak)?bak:'(Hub entries removed; native edits preserved)',merged:true};}
  if(fs.existsSync(bak)){fs.copyFileSync(bak,target);return {restored:bak};}
  if(fs.existsSync(absent)){try{fs.unlinkSync(target)}catch{}return {restored:'(created file removed)'};}
  return null;}
 
+function previewIdFor(def,base,existing){return crypto.createHash('sha256').update([def.id,def.format||'',base||'',existing||''].join('\0')).digest('hex').slice(0,32);}
+function previewConfigure(db,def,base,opts={}){
+ const det=detect(def,opts);let existing='';try{if(def.target)existing=fs.readFileSync(def.target,'utf8')}catch{}
+ const manual=def.format==='manual'||def.id==='jael-ai';
+ let canConfigure=det.installed||def.id==='jael-ai',error=null;
+ if(!det.installed&&def.id!=='jael-ai')error='Not detected on this PC.';
+ if(!manual&&canConfigure){try{transform(def,existing,base,'nika_placeholder0000000000');}catch(e){canConfigure=false;error=e.message;}}
+ if(def.id==='continue'&&!existing&&fs.existsSync(path.join(path.dirname(def.target),'config.yaml'))){canConfigure=false;error='Continue uses config.yaml; Hub will not create a legacy config.json beside it.';}
+ const changes=manual?['No config file will be written by Hub.','Register/enable only this agent after confirmation, then follow the manual setup steps and create its Hub token explicitly.']
+  :['Register/enable only '+def.name+' in Hub and issue/reuse its scoped Hub token (never a provider key).',
+    'Back up '+(def.target||'its config')+' first (native backup refreshed only from a non-Hub config; timestamped copy kept).',
+    'Merge the NIKA Hub endpoint '+base+' and model '+MODEL+' into '+(def.target||'its config')+'.',
+    'Verify the written config points at Hub with a valid token; roll back by removing Hub entries and merging native edits if verification fails.',
+    'State becomes Configured — not verified until a successful real request from '+def.name+'.'];
+ return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:det.installed,
+  detection_evidence:det.evidence,searched:det.searched,binary_path:det.bin||null,
+  config_path:def.target||null,format:def.format||null,manual,manual_steps:manualSteps(def,base),
+  can_configure:canConfigure,error,preview_id:previewIdFor(def,base,existing),
+  endpoint:base,model:MODEL,changes,
+  native_preservation:'Native account/auth files and subscriptions are not touched. Unrelated settings, providers, models and MCP servers are preserved; only Hub-managed keys/entries are merged. Disconnect removes Hub entries and merges native edits made after configuration.',
+  backup_path:def.target?def.target+'.nika-backup':null,
+  requires_approved_model:MODEL_FORMATS.has(def.format)&&opts.hasApprovedModel===false,
+  detail:canConfigure?'Preview only — nothing has been written. Confirm to configure only '+def.name+'.':'Cannot configure: '+(error||'not detected')};}
 async function configureOneInner(db,def,base,opts={}){
  const det=detect(def,opts);
- if(def.id==='jael-ai'){ensureClient(db,def,det.found||det.bin||null);return jaelResult(def,det,opts);}
- if(!det.installed)return {id:def.id,name:def.name,kind:def.kind,status:'not_installed',via:def.via,installed:false,detection_evidence:[],searched:det.searched,
-  detail:'Not detected on this machine. Install it and Hub detects it automatically on next launch or Detect changes.'};
- const row=ensureClient(db,def,def.target);
- const st=loadState(db);const prev=(st.results||{})[def.id]||{};
- if(prev.opted_out||row.enabled===0)return {id:def.id,name:def.name,kind:def.kind,status:'disconnected',via:def.via,
-  detail:'Disconnected by you. Reconnect from this page any time; auto-configuration respects your choice.'};
- const target=def.target;
- let existing='';try{existing=fs.readFileSync(target,'utf8')}catch{}
- // SAFETY (rc.17): no usable approved model yet -> never rewrite a model
- // endpoint config. Detect+register only. If an earlier version already
- // pointed this client at Hub, restore its original config now.
- if(opts.hasApprovedModel===false){
-  // DETECTED, never Connected, for every client incl. MCP-only and manual:
-  // no config is written until a usable approved model exists.
-  let restored=false;
-  if(existing&&configPointsAtHub(existing,base)){const r=rollbackFile(target);restored=!!r;
-   try{existing=fs.readFileSync(target,'utf8')}catch{existing=''}}
-  return {id:def.id,name:def.name,kind:def.kind,status:'detected',via:def.via,config_path:target,...providerFields(def),
-   next_action:opts.hasProviderKey?'add_model':'get_api_key',
-   detail:detectedDetail(def,opts,restored)+(def.format==='manual'?' '+def.manual:'')};}
+ const preview=previewConfigure(db,def,base,opts);
+ if(opts.ownerConfirmed!==true||!opts.previewId||opts.previewId!==preview.preview_id)
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:det.installed,...lifecycleFields('configuration_error'),
+   error:'preview_confirmation_required',preview,
+   detail:'Configuration refused: open this agent\u2019s Configure preview and confirm that exact preview. Nothing was written.'};
+ if(!preview.can_configure)
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:det.installed,...lifecycleFields(det.installed?'configuration_error':'not_detected'),
+   error:'cannot_configure',preview,detail:preview.detail};
+ // Explicit owner confirmation is the first point registration may occur.
+ const row=ensureClient(db,def,def.target||det.found||det.bin||null);
+ db.prepare('UPDATE clients SET enabled=1 WHERE id=?').run(def.id);
+ const st=loadState(db);st.results=st.results||{};
+ st.results[def.id]={id:def.id,name:def.name,kind:def.kind,via:def.via,...lifecycleFields('configuration_pending'),
+  owner_configured:true,opted_out:false,config_path:def.target||null,at:new Date().toISOString(),
+  detail:'Configuration pending — owner confirmed preview; applying only this agent.'};
+ saveState(db,st);
+ if(def.id==='jael-ai'){
+  const out=jaelResult(def,det,opts);
+  return {...out,owner_configured:true,preview,
+   detail:out.lifecycle==='connected'?out.detail:'Jael is registered by your confirmation, but no token was auto-created and it is not Connected. Create/handshake its Hub token explicitly; Connected only after a successful real Jael request.'};}
+ if(def.format==='manual'){
+  const tokenActive=!!db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(def.id);
+  const lc=realRequestOk(opts,def.id)&&tokenActive?'connected':'configured_not_verified';
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:true,...lifecycleFields(lc),
+   config_path:def.target,owner_configured:true,preview,manual_steps:manualSteps(def,base),
+   detail:(lc==='connected'?'Connected — verified by successful real request. ':lc==='configured_not_verified'?'Configured — not verified. ':'Detected — not configured. ')+def.manual+' Hub wrote no config; create the Hub token explicitly and complete the manual form.'};}
+ const target=def.target;let existing='';try{existing=fs.readFileSync(target,'utf8')}catch{}
  const existingToken=extractToken(existing);
- if(existing&&configPointsAtHub(existing,base)&&tokenValid(db,def.id,existingToken)){
+ const already=!!(existing&&configPointsAtHub(existing,base)&&tokenValid(db,def.id,existingToken));
+ if(opts.hasApprovedModel===false&&MODEL_FORMATS.has(def.format)&&!already)
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:true,...lifecycleFields('detected_not_configured'),
+   config_path:target,owner_configured:false,preview,next_action:'add_model',
+   detail:'Detected — not configured. No usable approved model is ready, so Hub did not rewrite this agent\u2019s model endpoint or restore anything. Add a model, then Configure this agent again.'};
+ if(already){
   let healthy=true;if(opts.verifyHealth){try{healthy=await opts.verifyHealth(existingToken)}catch{healthy=false}}
-  if(healthy)return {id:def.id,name:def.name,kind:def.kind,status:'connected',via:def.via,config_path:target,
-   backup:fs.existsSync(target+'.nika-backup')?target+'.nika-backup':null,
-   detail:'Already configured automatically — verified, nothing rewritten.'};}
- if(def.id==='continue'&&!existing&&fs.existsSync(path.join(path.dirname(target),'config.yaml')))
-  return {id:def.id,name:def.name,kind:def.kind,status:'needs_manual',via:def.via,config_path:target,
-   detail:'Continue is using the new YAML hub config (config.yaml); Hub will not create a legacy config.json beside it. Add a model with provider openai, apiBase '+base+'/v1 and a Hub client token as apiKey in Continue hub settings.'};
- // Preflight with a placeholder: manual/invalid configs fail BEFORE any
- // token is minted, so re-runs never accumulate tokens.
- try{transform(def,existing,base,'nika_placeholder0000000000');}
- catch(e){return {id:def.id,name:def.name,kind:def.kind,status:'needs_manual',via:def.via,config_path:target,
-  detail:e.manual?e.message:'Auto-configuration failed: '+e.message};}
+  if(healthy){const lc=realRequestOk(opts,def.id)?'connected':'configured_not_verified';
+   return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:true,...lifecycleFields(lc),config_path:target,
+    owner_configured:true,preview,backup:fs.existsSync(target+'.nika-backup')?target+'.nika-backup':null,
+    detail:lc==='connected'?'Connected — verified by successful real request; config already pointed at Hub, nothing rewritten.':'Configured — not verified. Config points at Hub with a valid token; send a real request from this agent to verify.'};}}
  const token=tokenValid(db,def.id,existingToken)?existingToken:issueToken(db,def.id);
  let backup=null,wrote=false;
  try{
@@ -357,42 +420,38 @@ async function configureOneInner(db,def,base,opts={}){
   if(!configPointsAtHub(reread,base)||extractToken(reread)!==token||!tokenValid(db,def.id,token))
    throw new Error('post-write verification failed');
   if(opts.verifyHealth&&!(await opts.verifyHealth(token)))throw new Error('Hub health check with the new client token failed');
-  return {id:def.id,name:def.name,kind:def.kind,status:'connected',via:def.via,config_path:target,backup,
-   detail:'Connected — configured automatically on this machine ('+def.via+') now that an approved model is ready. Original config backed up; disconnect/rollback any time.'};
+  const lc=realRequestOk(opts,def.id)?'connected':'configured_not_verified';
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:true,...lifecycleFields(lc),config_path:target,backup,
+   owner_configured:true,preview,
+   detail:lc==='connected'?'Connected — verified by successful real request.':'Configured — not verified. Only this agent was configured backup-first; send a real request from it to become Connected.'};
  }catch(e){
-  if(wrote){try{rollbackFile(target)}catch{}}
-  return {id:def.id,name:def.name,kind:def.kind,status:'needs_manual',via:def.via,config_path:target,backup,
-   detail:(e.manual?e.message:'Auto-configuration failed and was rolled back: '+e.message)};
+  if(wrote){try{rollbackFile(target,def)}catch{}}
+  return {id:def.id,name:def.name,kind:def.kind,via:def.via,installed:true,...lifecycleFields('configuration_error'),
+   config_path:target,backup,owner_configured:true,preview,error:e.message,
+   detail:'Configuration error — Hub entries were rolled back by merge, preserving native edits: '+e.message};
  }}
-async function configureOne(db,def,base,opts={}){const r=await configureOneInner(db,def,base,opts);const det=detect(def,opts);
- return {...providerFields(def),manual_steps:manualSteps(def,base),installed:r.installed??det.installed,detection_evidence:r.detection_evidence||det.evidence,searched:r.searched||det.searched,binary_path:r.binary_path??det.bin??null,
-  next_action:r.status==='detected'?(opts.hasProviderKey?'add_model':'get_api_key')
-   :r.status==='needs_manual'?'manual':'none',...r};}
-async function runAutoConfigure(db,base,opts={}){
- _registryCache=null; // Detect changes must rescan, never serve stale registry
- const defs=clientDefs(opts.home,opts.platform,opts.env);
- const enabled=autoEnabled(db);
- const results=[];
- for(const def of defs){
-  if(!enabled&&def.id!=='jael-ai'){const det=detect(def,opts);
-   results.push({id:def.id,name:def.name,kind:def.kind,via:def.via,...providerFields(def),
-    status:det.installed?'detected':'not_installed',installed:det.installed,detection_evidence:det.evidence,searched:det.searched,binary_path:det.bin||null,
-    next_action:det.installed?(opts.hasProviderKey?'add_model':'get_api_key'):'none',
-    detail:det.installed?detectedDetail(def,opts)+' Auto-configuration is OFF in Settings, so it will not connect itself after Add model until you turn it on or reconnect.':'Not detected on this machine.'});
-   continue;}
-  results.push(await configureOne(db,def,base,opts));}
- const st=loadState(db);const prevResults=st.results||{};
- const merged={};for(const r of results)merged[r.id]={...r,opted_out:!!(prevResults[r.id]&&prevResults[r.id].opted_out),at:new Date().toISOString()};
- const summary={installed:results.filter(r=>r.installed).length,
-  connected:results.filter(r=>r.status==='connected').length,
-  needs_manual:results.filter(r=>r.status==='needs_manual').length,
-  not_installed:results.filter(r=>r.status==='not_installed').length,
-  disconnected:results.filter(r=>r.status==='disconnected').length,
-  detected:results.filter(r=>r.status==='detected').length,
-  waiting_model:0,total:results.length};
- const state={last_run:new Date().toISOString(),enabled,base,summary,results:merged};
- saveState(db,state);
- return {enabled,base,summary,clients:results,last_run:state.last_run};}
+async function configureOne(db,def,base,opts={}){
+ const r=await configureOneInner(db,def,base,opts);const det=detect(def,opts);
+ const out={...providerFields(def),manual_steps:manualSteps(def,base),installed:r.installed??det.installed,
+  detection_evidence:r.detection_evidence||det.evidence,searched:r.searched||det.searched,binary_path:r.binary_path??det.bin??null,
+  next_action:r.lifecycle==='detected_not_configured'?'configure':r.lifecycle==='configuration_error'?'configure':'none',...r};
+ if(opts.ownerConfirmed===true&&out.lifecycle!=='configuration_error'||opts.ownerConfirmed===true&&out.error!=='preview_confirmation_required'){
+  const st=loadState(db);st.results=st.results||{};
+  st.results[def.id]={...out,opted_out:false,at:new Date().toISOString()};saveState(db,st);}
+ return out;}
+function detectAll(db,base,opts={}){
+ _registryCache=null;
+ const clients=statusList(db,{...opts,base});
+ const n=lc=>clients.filter(c=>c.lifecycle===lc).length;
+ const summary={installed:clients.filter(c=>c.installed).length,total:clients.length,
+  not_detected:n('not_detected'),detected_not_configured:n('detected_not_configured'),
+  configuration_pending:n('configuration_pending'),configured_not_verified:n('configured_not_verified'),
+  connected:n('connected'),configuration_error:n('configuration_error'),disconnected:n('disconnected'),
+  detected:n('detected_not_configured'),needs_manual:n('configuration_error'),
+  not_installed:n('not_detected'),waiting_model:0};
+ return {enabled:false,auto_configure:false,legacy_flags:legacyAutoFlags(db),base,summary,clients,
+  last_run:new Date().toISOString(),writes:0,note:'Read-only detection. No agent was registered, tokenised, configured, restored, or marked Connected.'};}
+async function runAutoConfigure(db,base,opts={}){return detectAll(db,base,opts);}
 function configFacts(db,def,det,row,opts={}){
  const target=def.target||null;let text='';try{if(target)text=fs.readFileSync(target,'utf8')}catch{}
  const base=opts.base||null,points=!!(base&&text&&configPointsAtHub(text,base));
@@ -410,70 +469,71 @@ function configFacts(db,def,det,row,opts={}){
   config_drift:!!(det.installed&&((points&&!tokOk)||
    (!points&&/127\.0\.0\.1:\d+/.test(text)&&/nika_[A-Za-z0-9_-]{16,}/.test(text)))),
   contract_version:'v1',model_alias:(row&&row.profile)||MODEL};}
-function statusList(db,opts={}){const st=loadState(db);const defs=clientDefs(opts.home,opts.platform,opts.env);
+function statusList(db,opts={}){
+ const st=loadState(db);const defs=clientDefs(opts.home,opts.platform,opts.env);
  const known=new Set(defs.map(d=>d.id));
  const customs=db.prepare('SELECT * FROM clients').all().filter(c=>!known.has(c.id)).map(c=>{
   const exists=!!(c.config_path&&fs.existsSync(c.config_path));
   const hs=(opts.handshakes||{})[c.id];
-  const connected=!!(hs?.last_seen&&hs.token_valid);
+  const tokenActive=!!db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(c.id);
+  const lc=c.enabled===0?'disconnected':realRequestOk(opts,c.id)&&tokenActive?'connected'
+   :exists||hs?.last_seen?'detected_not_configured':'not_detected';
   return {id:c.id,name:c.name,kind:c.kind||'custom',via:'custom',...providerFields({}),
-   installed:exists||connected,registered:true,config_path:c.config_path,config_exists:exists,
-   detection_evidence:exists?['Found: '+c.config_path]:connected?['Hub token used: '+hs.last_seen]:[],
+   installed:exists||!!hs?.last_seen,registered:true,config_path:c.config_path,config_exists:exists,
+   detection_evidence:exists?['Found: '+c.config_path]:hs?.last_seen?['Hub token used: '+hs.last_seen]:[],
    searched:c.config_path?[c.config_path]:[],binary_path:null,last_seen:c.last_seen||null,
-   endpoint:opts.base||null,proposed_gateway:opts.base||null,
-   current_gateway:'Not configured',config_points_hub:false,config_token_valid:false,
-   token_active:!!db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(c.id),
+   endpoint:opts.base||null,proposed_gateway:opts.base||null,current_gateway:'Not configured',
+   config_points_hub:false,config_token_valid:false,token_active:tokenActive,
    backup_path:null,backup_exists:false,config_drift:false,contract_version:'v1',
-   model_alias:c.profile||MODEL,manual_steps:null,opted_out:false,
-   status:connected?'connected':exists?'detected':'not_installed',
-   next_action:connected?'none':exists?'connect':'none',
-   detail:connected?'Custom client connected — Hub token verified in use.'
-    :exists?'Custom client detected from its config path — paste its Hub token + endpoint into the app to connect.'
-    :'Custom client saved — config path not found on this PC yet.'};});
- return [...defs.map(def=>{const det=detect(def,opts);const r=(st.results||{})[def.id];
+   model_alias:c.profile||MODEL,manual_steps:null,opted_out:c.enabled===0,
+   ...lifecycleFields(lc),next_action:lc==='detected_not_configured'?'configure':'none',
+   detail:lc==='connected'?'Connected — verified by successful real request.'
+    :lc==='detected_not_configured'?'Detected — not configured. Registration/token/discovery alone is not Connected; use Configure and send a real request.'
+    :lc==='disconnected'?'Disconnected by you.':'Not detected on this PC.'};});
+ return [...defs.map(def=>{
+  const det=detect(def,opts);const r=(st.results||{})[def.id]||{};
   const row=db.prepare('SELECT * FROM clients WHERE id=?').get(def.id);
-  const pf=providerFields(def);
+  const pf=providerFields(def);const facts=configFacts(db,def,det,row,opts);
   if(def.id==='jael-ai'){const out=jaelResult(def,det,opts);
-   return {...out,...configFacts(db,def,det,row,opts),registered:!!row,config_path:det.found||det.bin||null,
-    config_exists:!!(det.found&&fs.existsSync(det.found)),opted_out:false};}
-  const common={...configFacts(db,def,det,row,opts),manual_steps:manualSteps(def,opts.base),installed:det.installed,registered:!!row,
+   const lc=row&&row.enabled===0?'disconnected':out.lifecycle;
+   return {...out,...facts,...lifecycleFields(lc),registered:!!row,config_path:det.found||det.bin||null,
+    config_exists:!!(det.found&&fs.existsSync(det.found)),opted_out:!!(row&&row.enabled===0),
+    owner_configured:!!r.owner_configured};}
+  const common={...facts,manual_steps:manualSteps(def,opts.base),installed:det.installed,registered:!!row,
    config_exists:def.target?fs.existsSync(def.target):false,binary_path:det.bin||null,
-   detection_evidence:det.evidence,searched:det.searched,
-   last_seen:row?row.last_seen:null};
+   detection_evidence:det.evidence,searched:det.searched,last_seen:row?row.last_seen:null,
+   config_path:def.target,owner_configured:!!r.owner_configured};
   if(!det.installed)return {id:def.id,name:def.name,kind:def.kind,via:def.via,...pf,...common,
-   config_path:def.target,opted_out:!!(r&&r.opted_out),status:'not_installed',next_action:'none',
-   detail:'Not detected on this PC. Searched app/config locations, PATH and the Windows uninstall registry; Detect changes rescans.'};
-  if(r){let out={...r,...pf,...common,opted_out:!!r.opted_out};
-   delete out.provider_id;delete out.provider_name;delete out.get_key_url;
-   if(out.opted_out||out.status==='disconnected')return {...out,status:'disconnected',next_action:'connect',
-    detail:'Detected on this PC — disconnected from Hub, original config restored. Connect through Hub any time; auto-configuration respects your choice until you do.'};
-   // Truthful Connected: config must still point at this Hub with a valid token.
-   if(out.status==='connected'){
-    let text='';try{text=fs.readFileSync(def.target,'utf8')}catch{}
-    const tok=extractToken(text);
-    const verified=!!opts.base&&configPointsAtHub(text,opts.base)&&tokenValid(db,def.id,tok);
-    if(!verified)out={...out,status:'detected',
-     detail:'Detected on this PC — previous Hub connection is no longer verified in its config. '+
-      (opts.hasApprovedModel===false?detectedDetail(def,opts):'Apply & verify reconnects it backup-first.')};}
-   if(opts.hasApprovedModel===false&&out.status!=='disconnected')
-    out={...out,status:'detected',next_action:opts.hasProviderKey?'add_model':'get_api_key',
-     detail:detectedDetail(def,opts)+(def.format==='manual'?' '+def.manual:'')};
-   else if(out.config_drift&&out.status!=='connected')out={...out,status:'needs_manual',next_action:'repair',
-     detail:'Detected on this PC — its config points at Hub with an invalid or stale token/endpoint. Repair rewrites it backup-first and verifies.'};
-   else if(out.status==='detected')out={...out,next_action:opts.hasApprovedModel?'connect':opts.hasProviderKey?'add_model':'get_api_key'};
-   return out;}
+   opted_out:!!r.opted_out,...lifecycleFields('not_detected'),next_action:'none',
+   detail:'Not detected on this PC. Detection is read-only; Refresh detection rescans.'};
+  const manual=def.format==='manual';
+  const configuredEvidence=!!(r.owner_configured&&(facts.config_points_hub&&facts.config_token_valid||manual||r.lifecycle==='configured_not_verified'||r.lifecycle==='connected'))
+   ||!!(facts.config_points_hub&&facts.config_token_valid&&r.owner_configured);
+  let lc;
+  if(r.opted_out||r.lifecycle==='disconnected'||r.status==='disconnected')lc='disconnected';
+  else if(r.lifecycle==='configuration_pending')lc='configuration_pending';
+  else if(r.lifecycle==='configuration_error'||facts.config_drift&&r.owner_configured)lc='configuration_error';
+  else if(realRequestOk(opts,def.id)&&(configuredEvidence||manual&&facts.token_active))lc='connected';
+  else if(configuredEvidence)lc='configured_not_verified';
+  else lc='detected_not_configured';
+  const detail=lc==='connected'?'Connected — verified by successful real request.'
+   :lc==='configured_not_verified'?'Configured — not verified. Send a real request from this agent; config/token/health alone is not Connected.'+(manual?' '+def.manual:'')
+   :lc==='configuration_pending'?'Configuration pending — owner-confirmed configuration is being applied to only this agent.'
+   :lc==='configuration_error'?(r.detail||'Configuration error — use Configure to preview and retry; native settings are preserved.')
+   :lc==='disconnected'?'Disconnected by you. Hub will not reconnect it; use Configure if you choose to configure it again.'
+   :detectedDetail(def,opts)+(manual?' '+def.manual:'');
   return {id:def.id,name:def.name,kind:def.kind,via:def.via,...pf,...common,
-   config_path:def.target,opted_out:false,
-   status:'detected',next_action:opts.hasProviderKey?'add_model':'get_api_key',
-   detail:detectedDetail(def,opts)+(def.format==='manual'?' '+def.manual:'')};}),...customs];}
+   opted_out:lc==='disconnected',...lifecycleFields(lc),
+   next_action:['detected_not_configured','configuration_error','disconnected'].includes(lc)?'configure':'none',detail};
+ }),...customs];}
 function disconnect(db,id,opts={}){const def=clientDefs(opts.home,opts.platform,opts.env).find(d=>d.id===id);
  if(!def)return null;let rolled=null;
- if(def.target)rolled=rollbackFile(def.target);
+ if(def.target)rolled=rollbackFile(def.target,def);
  const revoked=db.prepare('UPDATE client_tokens SET revoked=1 WHERE client_id=? AND revoked=0').run(id).changes;
  db.prepare('UPDATE clients SET enabled=0 WHERE id=?').run(id);
  const st=loadState(db);st.results=st.results||{};
- st.results[id]={id,name:def.name,kind:def.kind,via:def.via,status:'disconnected',opted_out:true,config_path:def.target,
-  detail:'Disconnected by you — original config restored, token revoked. Auto-configuration will not reconnect it until you reconnect.',at:new Date().toISOString()};
+ st.results[id]={id,name:def.name,kind:def.kind,via:def.via,...lifecycleFields('disconnected'),opted_out:true,owner_configured:false,config_path:def.target,
+  detail:'Disconnected by you — Hub entries removed by merge, native edits preserved, token revoked. Hub will not reconnect it.',at:new Date().toISOString()};
  saveState(db,st);
  return {id,disconnected:true,rolled_back:rolled,revoked};}
 async function reconnect(db,id,base,opts={}){const def=clientDefs(opts.home,opts.platform,opts.env).find(d=>d.id===id);
@@ -484,7 +544,7 @@ async function reconnect(db,id,base,opts={}){const def=clientDefs(opts.home,opts
  const st2=loadState(db);st2.results=st2.results||{};st2.results[id]={...r,opted_out:false,at:new Date().toISOString()};saveState(db,st2);
  return r;}
 
-function restoreAll(db,opts={}){const out=[];
+function restoreAll(db,opts={}){if(opts.ownerConfirmed!==true)return {restored:0,disconnected:0,clients:[],error:'confirmation_required',note:'Bulk disconnect/restore requires explicit owner confirmation; no agent was changed.'};const out=[];
  // Count ACTUAL restores only: clients Hub actually configured (backup
  // marker, config pointing at Hub/token, active Hub token, or recorded
  // connected state). Untouched clients are not "restored".
@@ -494,9 +554,9 @@ function restoreAll(db,opts={}){const out=[];
   const actual=!!((def.target&&(fs.existsSync(def.target+'.nika-backup')||fs.existsSync(def.target+'.nika-backup.absent')))
    ||/nika_[A-Za-z0-9_-]{16,}/.test(text)
    ||db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(def.id)
-   ||(st.results&&st.results[def.id]&&st.results[def.id].status==='connected'));
+   ||(st.results&&st.results[def.id]&&(st.results[def.id].lifecycle==='connected'||st.results[def.id].status==='connected')));
   if(!actual)continue;
   const r=disconnect(db,def.id,opts);if(r)out.push(r);}
  return {restored:out.filter(r=>r.rolled_back).length,disconnected:out.length,clients:out};}
-module.exports={clientDefs,detect,transform,extractToken,runAutoConfigure,configureOne,providerFields,RECOMMENDED_PROVIDERS,
- statusList,disconnect,reconnect,rollbackFile,restoreAll,autoEnabled,jaelResult,globExists,clientDefs,manualSteps,MODEL,MODEL_FORMATS};
+module.exports={clientDefs,detect,detectAll,previewConfigure,transform,stripHubConfig,extractToken,runAutoConfigure,configureOne,providerFields,RECOMMENDED_PROVIDERS,
+ statusList,disconnect,reconnect,rollbackFile,restoreAll,autoEnabled,legacyAutoFlags,jaelResult,globExists,manualSteps,MODEL,MODEL_FORMATS,AGENT_LIFECYCLES,AGENT_LIFECYCLE_LABELS,lifecycleFields};

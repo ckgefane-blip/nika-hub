@@ -99,18 +99,18 @@ window.NikaGateway = (function(){
     {name:'testClient',wired:'Client connections > Test',
      inputs:'{ clientId }',result:'{ reachable:traffic_verified, latencyMs:null, status, lastRequestAt }',
      errors:'NOT_FOUND. Reachable only after real Hub traffic.'},
-    {name:'connectClient',wired:'Client connections > Connect',
-     inputs:'{ clientId, manual }',result:'{ client:{ id, state } } — state is the backend status, not assumed connected',
-     errors:'MANUAL_SETUP_REQUIRED, HTTP_*'},
+    {name:'previewClientConfigure',wired:'Client connections > Configure',inputs:'{ clientId }',result:'{ preview } — read-only, nothing written',errors:'HTTP_*'},
+    {name:'connectClient',wired:'Client connections > Configure > Confirm',
+     inputs:'{ clientId, previewId, confirm:true }',result:'{ client:{ id, lifecycle } } — Configured—not verified until real request',
+     errors:'PREVIEW_CONFIRMATION_REQUIRED, HTTP_*'},
     {name:'disconnectClient',wired:'Client connections > Disconnect',
      inputs:'{ clientId }',result:'{ client } original restored, token revoked',errors:'WRITE_FAILED'},
     {name:'createClientToken',wired:'Client connections > Create token',
      inputs:'{ clientId }',result:'{ token, masked } shown once',errors:'WRITE_FAILED'},
     {name:'revokeClientToken',wired:'Client connections > Revoke token',
      inputs:'{ clientId }',result:'{ ok, revoked }',errors:'WRITE_FAILED'},
-    {name:'applyClientSelection',wired:'Client connections / Routing > Apply selected',
-     inputs:'{ clientIds:[] } (only clients the user ticked)',
-     result:'{ applied, failed }',errors:'NO_SELECTION, PARTIAL_FAILURE reported per client'},
+    {name:'applyClientSelection',wired:'Removed — bulk agent configuration is prohibited',
+     inputs:'{}',result:'{ error }',errors:'BULK_CONFIGURATION_REMOVED'},
     {name:'saveRoutingPolicy',wired:'Routing',
      inputs:'{ profile, features, failover, exhausted, paidCeilingUsd, tiers }',
      result:'{ version } persisted via /api/settings + /api/routing/strategy manual_order',
@@ -205,7 +205,7 @@ window.NikaGateway = (function(){
             priceIn:m.price_in!==undefined?m.price_in:null,
             priceOut:m.price_out!==undefined?m.price_out:null,latency:null,
             capacityClass:m.capacity_class||null,state:m.state||null}; });
-        return { provider:{id:input.providerId,status:'connected',latency:null,
+        return { provider:{id:input.providerId,status:r.connected&&r.verified?'connected':'connection_pending',lifecycle:r.connected&&r.verified?'connected':'connection_pending',latency:null,
             capacity:null,capacityLabel:'Unknown',checked:(r.cloudflare_check&&r.cloudflare_check.checked_at)||new Date().toISOString(),retries:0},
           models:models, raw:r }; });
     },
@@ -270,9 +270,9 @@ window.NikaGateway = (function(){
       return api('POST','/api/clients',{name:input.name,
         kind:kindMap[input.kind]||input.kind||'custom'}).then(function(r){
         return { client:{id:r.id,name:input.name,kind:input.kind||'Desktop app',
-            endpoint:r.endpoint||input.endpoint||'',state:'detected',manual:false,
+            endpoint:r.endpoint||input.endpoint||'',state:'detected_not_configured',lifecycle:'detected_not_configured',manual:false,
             token:r.token?'nik_••••'+String(r.token).slice(-4):'',
-            last:'Detected — not connected'},
+            last:'Detected — not configured'},
           tokenOnce:r.token||null, raw:r }; }); },
     testClient:function(input){
       return api('GET','/api/clients/auto').then(function(r){
@@ -281,19 +281,22 @@ window.NikaGateway = (function(){
         return {reachable:!!c.traffic_verified,trafficVerified:!!c.traffic_verified,
           latencyMs:null,status:c.status||null,
           requestCount:c.request_count||0,lastRequestAt:c.last_request_at||null}; }); },
+    previewClientConfigure:function(input){
+      return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/configure/preview',{})
+        .then(function(r){return {preview:r.preview,raw:r};}); },
     connectClient:function(input){
-      if(input&&input.manual)
-        return Promise.reject(fail('MANUAL_SETUP_REQUIRED','Manual setup — follow the setup steps. Hub never writes this config.'));
-      return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/reconnect',{})
+      if(!input||input.confirm!==true||!input.previewId)
+        return Promise.reject(fail('PREVIEW_CONFIRMATION_REQUIRED','Open this agent\u2019s Configure preview and confirm that exact preview. Nothing was written.'));
+      return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/configure',
+        {confirm:true,preview_id:input.previewId})
         .then(function(r){
-          return { client:{id:input.clientId,state:r.status||'detected',token:'',
-            last:r.status==='connected'?'Connected — verified by Hub':'Apply requested by you — Connected after first verified request'},
-            raw:r }; }); },
+          return { client:{id:input.clientId,state:r.lifecycle||r.status,lifecycle:r.lifecycle||r.status,token:'',
+            last:r.detail||r.status_label||r.lifecycle}, raw:r }; }); },
     disconnectClient:function(input){
       return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/disconnect',{})
         .then(function(r){
-          return { client:{id:input.clientId,state:'detected',token:'',
-            last:'Disconnected — original restored'}, raw:r }; }); },
+          return { client:{id:input.clientId,state:'disconnected',lifecycle:'disconnected',token:'',
+            last:'Disconnected — Hub entries removed, native edits preserved'}, raw:r }; }); },
     createClientToken:function(input){
       return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/tokens/rotate',{})
         .then(function(r){
@@ -303,17 +306,8 @@ window.NikaGateway = (function(){
     revokeClientToken:function(input){
       return api('POST','/api/clients/'+encodeURIComponent(input.clientId)+'/tokens/revoke',{})
         .then(function(r){return{ok:true,revoked:r.revoked};}); },
-    applyClientSelection:function(input){
-      var ids=(input&&input.clientIds)||[];
-      if(!ids.length) return Promise.reject(fail('NO_SELECTION','Select at least one client first.'));
-      /* User-ticked clients only — never auto-apply. */
-      return Promise.all(ids.map(function(id){
-        return api('POST','/api/clients/'+encodeURIComponent(id)+'/reconnect',{})
-          .then(function(r){return{id:id,ok:true,status:r.status||'detected'};})
-          .catch(function(e){return{id:id,ok:false,reason:e.message};});
-      })).then(function(rs){
-        return {applied:rs.filter(function(x){return x.ok;}).map(function(x){return x.id;}),
-          failed:rs.filter(function(x){return !x.ok;})}; }); },
+    applyClientSelection:function(){
+      return Promise.reject(fail('BULK_CONFIGURATION_REMOVED','Bulk agent configuration is removed. Configure each agent individually from its own Configure preview.')); },
     saveRoutingPolicy:function(input){
       var settings={};
       if(input.paidCeilingUsd!==undefined) settings.paid_ceiling_usd=input.paidCeilingUsd;
@@ -593,19 +587,31 @@ window.NikaGateway = (function(){
         });return;}
 
     /* ---- clients ---- */
-    if(act==='client-connect'){stop();
+    if(act==='client-connect'||act==='client-configure'){stop();
       var lc=liveClient(id);
-      if(lc&&lc.manual){ /* manual clients: open the actual setup steps */
-        var sb=document.querySelector('[data-act="client-setup"][data-id="'+id+'"]');
-        if(sb){sb.click();return;}
-        notice('Open Setup steps for '+lc.name+' to configure it by hand',true);return;}
-      G.connectClient({clientId:id})
-        .then(function(r){done(r.client.state==='connected'
-          ?'Connected — verified by the Hub'
-          :'Applied by your choice — Connected after its first verified Hub request');})
-        .catch(fail);return;}
+      G.previewClientConfigure({clientId:id}).then(function(r){
+        var pv=r.preview||{};
+        var changes=(pv.changes||[]).map(function(x){return '<li>'+String(x).replace(/</g,'&lt;')+'</li>';}).join('');
+        var steps=pv.manual_steps&&pv.manual_steps.steps?'<ol>'+pv.manual_steps.steps.map(function(x){return '<li>'+String(x).replace(/</g,'&lt;')+'</li>';}).join('')+'</ol>':'';
+        var html='<div class="modal" style="max-width:640px"><div class="modal-head"><div><div class="modal-title">Configure '+String(pv.name||id).replace(/</g,'&lt;')+'</div>'+
+          '<div class="modal-sub">Preview only — nothing has been written. Confirm configures only this agent.</div></div>'+
+          '<button class="modal-x" data-act="close-modal" aria-label="Close">×</button></div><div class="modal-body">'+
+          '<p>'+String(pv.detail||'').replace(/</g,'&lt;')+'</p><ul>'+changes+'</ul>'+steps+
+          '<p>'+String(pv.native_preservation||'').replace(/</g,'&lt;')+'</p>'+
+          (pv.requires_approved_model?'<p><b>No usable approved model yet:</b> confirming will not rewrite this agent\u2019s model endpoint.</p>':'')+
+          '</div><div class="modal-foot"><button class="btn btn-sm" data-act="close-modal">Cancel</button><span class="spacer"></span>'+
+          '<button class="btn btn-sm btn-primary" data-act="client-configure-confirm" data-id="'+id+'" data-preview="'+(pv.preview_id||'')+'"'+(pv.can_configure?'':' disabled')+'>Confirm configure</button></div></div>';
+        if(window.NikaUI&&window.NikaUI.openModal)window.NikaUI.openModal(html);
+        else if(window.openModal)window.openModal(html);
+        else if(window.confirm('Configure only '+(pv.name||id)+'?\n\n'+(pv.changes||[]).join('\n')+'\n\n'+(pv.native_preservation||''))){
+          G.connectClient({clientId:id,confirm:true,previewId:pv.preview_id})
+            .then(function(x){done(x.client.last||'Configured — not verified');}).catch(fail);}
+      }).catch(fail);return;}
+    if(act==='client-configure-confirm'){stop();
+      G.connectClient({clientId:id,confirm:true,previewId:t.dataset.preview})
+        .then(function(r){done(r.client.last||'Configured — not verified');}).catch(fail);return;}
     if(act==='client-disconnect'){stop();G.disconnectClient({clientId:id})
-      .then(function(){done('Disconnected — original restored');}).catch(fail);return;}
+      .then(function(){done('Disconnected — Hub entries removed, native edits preserved');}).catch(fail);return;}
     if(act==='client-token-create'){stop();
       if(!confirmRotate(id))return;
       G.createClientToken({clientId:id}).then(function(r){
@@ -723,18 +729,16 @@ window.NikaGateway = (function(){
     /* ---- routing ---- */
     if(act==='rt-agent-check'){stop();
       var turningOn=!t.classList.contains('on');
-      (turningOn?G.applyClientSelection({clientIds:[id]})
-        :G.disconnectClient({clientId:id}))
-        .then(function(){done(turningOn?'Agent applied (your choice)':'Agent disconnected — original restored');})
+      if(turningOn){
+        var btn=document.querySelector('[data-act="client-configure"][data-id="'+id+'"]')||
+          document.querySelector('[data-act="client-connect"][data-id="'+id+'"]');
+        if(btn){btn.click();return;}
+        notice('Open Client connections and use this agent\u2019s own Configure button. Bulk configuration is removed.',true);return;}
+      G.disconnectClient({clientId:id})
+        .then(function(){done('Agent disconnected — Hub entries removed, native edits preserved');})
         .catch(fail);return;}
     if(act==='rt-agents-all'){stop();
-      var boxes=[].slice.call(document.querySelectorAll('[data-act="rt-agent-check"]'));
-      var allOn=boxes.length&&boxes.every(function(b){return b.classList.contains('on');});
-      var agentIds=boxes.map(function(b){return b.dataset.id;});
-      (allOn?Promise.all(agentIds.map(function(x){return G.disconnectClient({clientId:x});}))
-        :G.applyClientSelection({clientIds:agentIds}))
-        .then(function(){done(allOn?'All agents disconnected':'Selected agents applied (your choice)');})
-        .catch(fail);return;}
+      notice('Bulk agent configuration is removed. Configure each agent individually.',true);return;}
     if(act==='rt-tier-up'||act==='rt-tier-down'){stop();
       var tierEls=[].slice.call(document.querySelectorAll('.tier[data-id]'));
       var order=tierEls.map(function(el){return el.dataset.id;});

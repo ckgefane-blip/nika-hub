@@ -16,6 +16,7 @@
      profile come from backend settings. */
 const fs = require('fs'), path = require('path');
 const CS = require('./clientstatus');
+const AC = require('./autoclients');
 const DIR = path.join(__dirname, '..', 'public', 'base44');
 const ORDER = ['shell-top.html', 'app.css', 'shell-mid.html', 'live-data.js',
   'gateway-api-live.js', 'app-routing.js', 'app-features.js', 'app-ops.js',
@@ -126,9 +127,20 @@ function liveData(db, port, setting) {
       }
       else if (healths.length && healths.every(h => h.status === 'red')) { status = 'unreachable'; statusReason = 'All models failing health checks'; }
     }
+    if (!p.enabled && keys > 0) { status = 'disconnected'; statusReason = 'Disconnected by you — credentials preserved, not in use'; }
+    else if (!p.enabled && status === 'not_connected') statusReason = 'Not connected — use this provider\u2019s Connect control';
+    const lifecycle = status === 'connected' ? 'connected'
+      : status === 'rate_limited' ? 'rate_limited'
+      : status === 'not_verified' ? 'connection_pending'
+      : status === 'failed' || status === 'unreachable' ? 'connection_error'
+      : status === 'disconnected' ? 'disconnected' : 'not_connected';
+    const lifecycleLabel = {connected:'Connected',rate_limited:'Rate limited',
+      connection_pending:'Connection pending — not verified',connection_error:'Connection error',
+      disconnected:'Disconnected',not_connected:'Not connected'}[lifecycle];
     return {
       id: p.id, name: p.name || p.id, subtitle: p.base_url || '',
-      status, statusReason, verified, enabled: !!p.enabled, baseUrl: p.base_url || '',
+      status, lifecycle, lifecycleLabel, configured:true, detected:true, catalogOnly:false,
+      statusReason, verified, enabled: !!p.enabled, baseUrl: p.base_url || '',
       pendingModels: (one('SELECT COUNT(*) c FROM discovery_proposals WHERE provider=? AND status=?', p.id, 'pending')||{}).c || 0,
       latency: latByProvider[p.id] !== undefined ? latByProvider[p.id] : null,
       capacity: cap && cap.total > 0 ? Math.max(0, Math.min(100, Math.round(cap.remaining / cap.total * 100))) : null,
@@ -175,6 +187,27 @@ function liveData(db, port, setting) {
   const keyPages = {};
   for (const c of catalog) if (c.getKeyUrl)
     keyPages[c.id] = { url: c.getKeyUrl, note: 'Create a key on the official ' + c.name + ' page, then paste it here. It is stored vault-encrypted in the Hub only.' };
+
+  /* Providers are auto-detected, not auto-connected: every supported
+     catalogue provider is displayed. Catalogue/discovery/metadata alone
+     creates no provider row, credential, or connection. */
+  for (const c of catalog) {
+    if (providerById[c.id]) continue;
+    const detectedProvider = {
+      id:c.id, name:c.name, subtitle:c.subtitle || c.baseUrl || 'Supported provider',
+      status:'detected', lifecycle:'detected', lifecycleLabel:'Detected',
+      configured:false, detected:true, catalogOnly:true,
+      statusReason:'Detected — not connected. Use this provider\u2019s Connect control; catalogue listing alone is not a connection.',
+      verified:false, enabled:false, baseUrl:c.baseUrl || '', pendingModels:0,
+      latency:null, capacity:null, capacityLabel:'Unknown',
+      terms:{approved:false,approvedAt:null,approvedBy:null,notes:'Not approved — public material only'},
+      termsApproved:false, termsClass:'unknown', capacityRemainingTokens:null,
+      capacityTotalTokens:null, checked:'Never checked', checkedAt:null,
+      capacityNote:'Capacity not measured', retries:0, apiKeySet:false, keyCount:0,
+      keyHint:null, lastTestOk:null, lastError:null, getKeyUrl:c.getKeyUrl || null
+    };
+    providers.push(detectedProvider); providerById[c.id]=detectedProvider;
+  }
 
   /* ---------- models ---------- */
   const models = q(`SELECT * FROM models WHERE approved=1 AND enabled=1 ORDER BY display_name, id`)
@@ -316,7 +349,17 @@ function liveData(db, port, setting) {
     bootId: set('gateway_boot_id'), bootAt: set('gateway_boot_at') };
   const clearedFor = cid => { const m = setJson('client_status_cleared_' + cid, null);
     return m && m.request_id ? m.request_id : null; };
-  const clients = q(`SELECT * FROM clients ORDER BY CASE id WHEN 'jael-ai' THEN 0 ELSE 1 END, name`)
+  const dbClientRows = q(`SELECT * FROM clients ORDER BY CASE id WHEN 'jael-ai' THEN 0 ELSE 1 END, name`);
+  // Preserve owner-configured evidence: a known agent with real request
+  // history is shown even if its client row was not seeded/registered.
+  // This never creates a row/token; it only surfaces existing evidence.
+  for (const r of q(`SELECT DISTINCT client_id FROM requests WHERE client_id IS NOT NULL`)) {
+    if (dbClientRows.some(c=>c.id===r.client_id)) continue;
+    const def = AC.clientDefs().find(d=>d.id===r.client_id);
+    if (def) dbClientRows.push({id:def.id,name:def.name,kind:def.kind,enabled:1,
+      profile:'auto:free-first',budget_usd:0,last_seen:null,config_path:def.target||null});
+  }
+  const dbClients = dbClientRows
     .map(c => {
       const auto = autoResults[c.id] || {};
       const traffic = trafficAgg[c.id];
@@ -330,13 +373,21 @@ function liveData(db, port, setting) {
       const lastOk = !!(cur && (cur.status === 'ok' || cur.status === 'cached'));
       const verified = lastOk; // rc.53: any traffic (incl 403) is NOT connected
       const manual = c.id === 'claude-desktop' || c.id === 'grok-build' || auto.via === 'manual' || auto.format === 'manual';
-      const connected = !!(c.enabled && lastOk && auto.status !== 'disconnected');
-      const failing = !!(cur && !lastOk && cur.status !== 'running');
       const hasToken = !!(tokenAgg[c.id] && tokenAgg[c.id].n > 0);
+      const ownerConfigured = !!(auto.owner_configured || (manual && lr));
+      const connected = !!(c.enabled && lastOk && ownerConfigured &&
+        auto.lifecycle !== 'disconnected' && auto.status !== 'disconnected');
+      const failing = !!(cur && !lastOk && cur.status !== 'running' && ownerConfigured);
+      const lifecycle = !c.enabled || auto.lifecycle === 'disconnected' || auto.status === 'disconnected' ? 'disconnected'
+        : connected ? 'connected'
+        : auto.lifecycle === 'configuration_pending' ? 'configuration_pending'
+        : failing || auto.lifecycle === 'configuration_error' ? 'configuration_error'
+        : ownerConfigured ? 'configured_not_verified' : 'detected_not_configured';
+      const lifecycleLabel = AC.AGENT_LIFECYCLE_LABELS[lifecycle];
       return {
         id: c.id, name: c.name, kind: c.kind || 'Client',
-        state: connected ? 'connected' : 'detected',
-        status: connected ? 'connected' : failing ? 'configured_not_working' : ((lr || auto.status === 'connected' || (hasToken && manual)) ? 'configured_unverified' : auto.status === 'disconnected' ? 'disconnected' : 'detected'),
+        state: lifecycle, status: lifecycle, lifecycle, lifecycleLabel,
+        registered:true, installed:true, ownerConfigured,
         gatewayVersion: bootCtx.version, gatewayBootAt: bootCtx.bootAt,
         lastRequest: lr ? { id: lr.id, at: lr.created_at, status: lr.status, requested: lr.requested_model,
           provider: lr.provider, model: lr.upstream_model, hubVersion: lr.hub_version || null,
@@ -348,7 +399,7 @@ function liveData(db, port, setting) {
         token: tokenAgg[c.id] ? 'nik_••••' + (tokenAgg[c.id].suffix || '') : '',
         tokenCount: tokenAgg[c.id] ? tokenAgg[c.id].n : 0,
         trafficVerified: verified, requestCount: traffic ? traffic.n : 0,
-        last: c.last_seen || (traffic && traffic.last) || 'Not connected',
+        last: c.last_seen || (traffic && traffic.last) || lifecycleLabel,
         lastSeen: c.last_seen || null,
         profile: c.profile || 'auto:free-first',
         budgetUsd: num(c.budget_usd) || 0,
@@ -364,6 +415,41 @@ function liveData(db, port, setting) {
           : (auto.detail || '')
       };
     });
+
+  const clients = [...dbClients];
+  try {
+    const realRequestOk = {};
+    for (const c of dbClients) realRequestOk[c.id] = !!c.trafficVerified;
+    const detectedAgents = AC.statusList(db, {
+      base:'http://127.0.0.1:' + port, realRequestOk,
+      hasApprovedModel: models.length > 0,
+      hasProviderKey: providers.some(p => p.apiKeySet)
+    });
+    for (const a of detectedAgents) {
+      const existing = clients.find(c => c.id === a.id);
+      if (existing) {
+        // Preserve the one owner-connected Claude evidence from DB traffic;
+        // detection/config/token alone never upgrades any other agent.
+        if (existing.lifecycle !== 'connected' && a.lifecycle === 'connected' && existing.trafficVerified)
+          Object.assign(existing, {state:'connected',status:'connected',lifecycle:'connected',
+            lifecycleLabel:AC.AGENT_LIFECYCLE_LABELS.connected});
+        existing.installed = a.installed; existing.detectionEvidence = a.detection_evidence;
+        existing.configPath = a.config_path; existing.manualSteps = a.manual_steps;
+        continue;
+      }
+      clients.push({
+        id:a.id, name:a.name, kind:a.kind || 'Agent', state:a.lifecycle,
+        status:a.lifecycle, lifecycle:a.lifecycle, lifecycleLabel:a.status_label,
+        registered:false, installed:a.installed, ownerConfigured:false,
+        detectionEvidence:a.detection_evidence, configPath:a.config_path,
+        manualSteps:a.manual_steps, manual:a.manual_steps ? true : false,
+        enabled:false, endpoint:'http://127.0.0.1:' + port, token:null, tokenCount:0,
+        trafficVerified:false, requestCount:0, last:a.status_label, lastSeen:a.last_seen || null,
+        profile:'auto:free-first', budgetUsd:0, note:a.detail, lastRequest:null
+      });
+    }
+  } catch {}
+  clients.sort((a,b)=> (a.id==='jael-ai'?0:1)-(b.id==='jael-ai'?0:1) || String(a.name).localeCompare(String(b.name)));
 
   /* ---------- capacity ledger (per provider, real pools/usage) ---------- */
   const ledgerFor = days => {
@@ -474,7 +560,8 @@ function liveData(db, port, setting) {
     return {
       id: c.id, name: c.name,
       kind: c.manual ? 'Manual setup' : 'Client',
-      on: c.state === 'connected',
+      lifecycle:c.lifecycle, lifecycleLabel:c.lifecycleLabel, installed:c.installed,
+      registered:c.registered, on: c.lifecycle === 'connected',
       profile: prof.routing_profile ||
         (['confidential', 'restricted'].includes(prof.classification_default)
           ? 'local-first' : 'remote-first'),
@@ -564,17 +651,20 @@ function liveData(db, port, setting) {
   }));
 
   /* ---------- health overall (truthful, not always healthy) ---------- */
+  const configuredProviders = providers.filter(p => p.configured);
   const providerCounts = { total: providers.length,
-    configured: providers.filter(p => p.apiKeySet || p.status !== 'not_connected').length,
-    connected: providers.filter(p => p.status === 'connected').length,
-    limited: providers.filter(p => p.status === 'rate_limited').length,
-    failed: providers.filter(p => p.status === 'unreachable' || p.status === 'failed').length,
+    detected: providers.filter(p => p.lifecycle === 'detected').length,
+    configured: configuredProviders.length,
+    connected: providers.filter(p => p.lifecycle === 'connected').length,
+    limited: providers.filter(p => p.lifecycle === 'rate_limited').length,
+    failed: providers.filter(p => p.lifecycle === 'connection_error').length,
+    connectionError: providers.filter(p => p.lifecycle === 'connection_error').length,
+    connectionPending: providers.filter(p => p.lifecycle === 'connection_pending').length,
     notVerified: providers.filter(p => p.status === 'not_verified').length,
-    notConnected: providers.filter(p => p.status === 'not_connected').length,
+    notConnected: providers.filter(p => p.lifecycle === 'not_connected').length,
+    disconnected: providers.filter(p => p.lifecycle === 'disconnected').length,
     other: 0 };
-  providerCounts.other = Math.max(0, providerCounts.configured -
-    providerCounts.connected - providerCounts.limited - providerCounts.failed -
-    providerCounts.notVerified);
+  providerCounts.other = providerCounts.notConnected + providerCounts.disconnected;
   const healthReasons = [];
   const limitedNames = providers.filter(p=>p.status==='rate_limited').map(p=>p.name);
   if (limitedNames.length) healthReasons.push({ code:'rate_limited',
@@ -589,8 +679,8 @@ function liveData(db, port, setting) {
     healthReasons.push({ code:'terms_unapproved',
       label: 'Internal material is blocked from ' + unapproved.length + ' provider(s) you have not approved for data terms (' + unapproved.join(', ') + '). Approve under Manage on each provider, or send as public.',
       action:'providers', actionLabel:'Review terms' });
-  if (!providers.length || !models.length) healthReasons.push({ code:'setup',
-    label: !providers.length ? 'No provider connected yet.' : 'No approved model yet — Add a model from a connected provider.',
+  if (!providerCounts.connected || !models.length) healthReasons.push({ code:'setup',
+    label: !providerCounts.connected ? 'No provider connected yet — detected providers need their own Connect control.' : 'No approved model yet — Add a model from a connected provider.',
     action:'providers', actionLabel:'Connect provider' });
   if (set('external_routing_paused') === '1') healthReasons.unshift({ code:'paused',
     label:'External routing is paused by you — only local models may answer.', action:'routing', actionLabel:'Review routing' });
@@ -683,12 +773,14 @@ function liveData(db, port, setting) {
     activity, clients, ledgerByRange, routing, rules, chains, suites, evals,
     version: VERSION, endpoint: 'http://127.0.0.1:' + port, rootEndpoint: 'http://127.0.0.1:' + port, port: port,
     seriesHourlyCost,
-    healthSub: providerCounts.configured + ' of ' + providerCounts.total + ' connected · ' +
-      providerCounts.connected + ' healthy' +
+    healthSub: providerCounts.configured + ' configured · ' +
+      providerCounts.connected + ' connected' +
       (providerCounts.limited ? ' · ' + providerCounts.limited + ' rate limited' : '') +
-      (providerCounts.failed ? ' · ' + providerCounts.failed + ' failed' : '') +
+      (providerCounts.failed ? ' · ' + providerCounts.failed + ' connection error' : '') +
       (providerCounts.notVerified ? ' · ' + providerCounts.notVerified + ' not verified' : '') +
-      (providerCounts.other ? ' · ' + providerCounts.other + ' not connected' : '') +
+      (providerCounts.notConnected ? ' · ' + providerCounts.notConnected + ' not connected' : '') +
+      (providerCounts.disconnected ? ' · ' + providerCounts.disconnected + ' disconnected' : '') +
+      (providerCounts.detected ? ' · ' + providerCounts.detected + ' detected' : '') +
       ' · ' + models.length + ' models',
     providerCounts, healthReasons, overviewStats, healthyEligible,
     brainEnabled: set('brain_enabled') === '1',

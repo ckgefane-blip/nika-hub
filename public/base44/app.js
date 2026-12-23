@@ -197,18 +197,22 @@ function mark(id){
     '<img class="pmark-img" data-fallback-letter="'+esc(c.name.charAt(0))+'" src="/provider-logos/'+encodeURIComponent(id)+'.ico" alt=""></span>';
 }
 function statusOf(p){
-  if (state.health === 'offline') return 'unreachable';
-  return p.status;
+  if (state.health === 'offline' && (p.lifecycle==='connected'||p.status==='connected')) return 'connection_error';
+  return p.lifecycle || p.status;
 }
 function statusPill(st){
   if (st === 'connected') return '<span class="pill pill-ok"><span class="d"></span>Connected</span>';
   if (st === 'rate_limited') return '<span class="pill pill-warn"><span class="d"></span>Rate limited</span>';
   if (st === 'unreachable' || st === 'failed') return '<span class="pill pill-err"><span class="d"></span>Failed</span>';
-  if (st === 'not_verified') return '<span class="pill pill-mute"><span class="d"></span>Not verified</span>';
+  if (st === 'not_verified' || st === 'connection_pending') return '<span class="pill pill-mute"><span class="d"></span>Connection pending — not verified</span>';
+  if (st === 'detected') return '<span class="pill pill-mute"><span class="d"></span>Detected</span>';
+  if (st === 'connection_error') return '<span class="pill pill-err"><span class="d"></span>Connection error</span>';
+  if (st === 'disconnected') return '<span class="pill pill-mute"><span class="d"></span>Disconnected</span>';
   return '<span class="pill pill-mute"><span class="d"></span>Not connected</span>';
 }
 /* usage totals live with the pages that show them (app-pages.js) */
-function connectedCount(){ var c=window.__nikaLive&&window.__nikaLive.providerCounts; return c?c.configured:state.providers.filter(function(p){ return p.status !== 'not_connected'; }).length; }
+function connectedCount(){ var c=window.__nikaLive&&window.__nikaLive.providerCounts; return c?c.connected:state.providers.filter(function(p){ return p.lifecycle==='connected'||p.status==='connected'; }).length; }
+function configuredCount(){ var c=window.__nikaLive&&window.__nikaLive.providerCounts; return c?c.configured:state.providers.filter(function(p){ return p.configured; }).length; }
 function healthyCount(){ return state.providers.filter(function(p){ return p.status === 'connected'; }).length; }
 function limitedCount(){ return state.providers.filter(function(p){ return p.status === 'rate_limited'; }).length; }
 function fmtTokens(n){ return n >= 1000000 ? (n/1000000).toFixed(1)+'M' : (n >= 1000 ? Math.round(n/1000)+'k' : String(n)); }
@@ -1134,7 +1138,7 @@ document.addEventListener('click', function(e){
       var existing = providerRecord(pid);
       if (!existing) {
         var c = catalogOf(pid);
-        state.providers.push({ id:pid, status:'connected', latency:c.latency, capacity:c.capacity, checked:'just now', retries:0 });
+        state.providers.push({ id:pid, status:'connection_pending', lifecycle:'connection_pending', configured:true, latency:c.latency, capacity:c.capacity, checked:'just now', retries:0 });
         chosen.forEach(function(m){
           state.models.push({ name:m.name, provider:pid, context:m.context, priceIn:m.priceIn, priceOut:m.priceOut, latency:m.latency });
         });

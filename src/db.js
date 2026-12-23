@@ -56,17 +56,16 @@ for(const [table,col] of [['models','modality TEXT'],
    db.prepare('UPDATE '+t+" SET client_id='jael-ai' WHERE client_id=?").run(legacy);}}
 seedDefaults(db);
 return db;}
-// Original factory defaults: settings, the Jael native client and the
-// routing profiles. INSERT OR IGNORE so owner edits survive upgrades;
+// Original factory defaults: settings and routing profiles only.
+// Agents/providers are auto-detected, never seeded as registered/connected. INSERT OR IGNORE so owner edits survive upgrades;
 // reset-to-default wipes the tables first, then re-seeds these originals.
 function seedDefaults(db){
 const now=new Date().toISOString();
 const ins=db.prepare('INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)');
 [['paid_ceiling_usd','0'],['default_classification','internal'],['catalog_version','2026.12.19'],['instance_id',crypto.randomUUID()],['watch_catalog','1'],['watch_provider_models','1'],['watch_official_pages','1'],['watch_interval_min','720'],['watch_models_interval_min','60'],['watch_pages_interval_min','1440'],['degraded_mode','0'],['hedge_ms','0'],['bandit_stats','{}'],['circuit_state','{}'],['retry_budget_ms','45000'],['max_attempts','8'],['circuit_threshold','3'],['circuit_cooldown_ms','60000'],['language','en'],['auto_configure_clients','0'],['auto_configure_opt_in','0'],['theme','system'],['routing_strategy','balanced'],['routing_weights','{"reliability":40,"speed":20,"intelligence":40}'],['manual_order','[]']].forEach(([k,v])=>ins.run(k,v));
 // Owner's default_classification is respected as saved (no forced reset).
-db.prepare('INSERT OR IGNORE INTO clients(id,name,kind,enabled,budget_usd,profile,created_at) VALUES(?,?,?,?,?,?,?)').run('jael-ai','Jael','native',1,0,'auto:free-first',now);
-for(const [cid,cname,ckind] of [['claude-desktop','Claude Desktop','desktop'],['grok-build','Grok Build','cli']])
- db.prepare('INSERT OR IGNORE INTO clients(id,name,kind,enabled,budget_usd,profile,created_at) VALUES(?,?,?,?,?,?,?)').run(cid,cname,ckind,1,0,'auto:free-first',now);
+// No client rows are seeded: Jael/Claude/Grok appear by read-only detection
+// and are registered only by an explicit owner Configure/token action.
 db.prepare("UPDATE clients SET name='Jael' WHERE id='jael-ai'").run();
 [['auto:free-first','Free first'],['auto:best','Best'],['auto:private','Private']].forEach(([id,n])=>db.prepare('INSERT OR IGNORE INTO routing_profiles(id,name,weights,constraints) VALUES(?,?,?,?)').run(id,n,'{}','{}'));
 // Page 4 reference profiles: real persisted defaults (never overwrite owner edits).

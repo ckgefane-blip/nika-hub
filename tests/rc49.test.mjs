@@ -365,7 +365,7 @@ await test('rc53 Grok base /v1 chat_completions + client truth', async () => {
   hdb.prepare("INSERT OR REPLACE INTO requests(id,client_id,requested_model,status,error,created_at,modality) VALUES('cx1','claude-desktop','claude-hub-auto','blocked','provider_terms_not_approved',?,'chat')").run(new Date().toISOString());
   const L = B44.liveData(hdb, hubPort, k => null);
   const cd = L.clients.find(c => c.id === 'claude-desktop');
-  assert.equal(cd.state, 'detected'); assert.equal(cd.status, 'configured_not_working');
+  assert.equal(cd.lifecycle, 'configuration_error'); assert.equal(cd.status, 'configuration_error');
   assert.ok(cd.lastRequest && /terms/.test(cd.lastRequest.error));
   assert.ok(L.clients.some(c => c.id === 'grok-build'), 'grok row present');
   hdb.close();

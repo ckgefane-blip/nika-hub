@@ -66,7 +66,7 @@ const claude = () => B44.liveData(db, 8317, setting)
   .clients.find(c => c.id === 'claude-desktop');
 t('stale blocked card = unverified + historical, not not-working', () => {
   const c = claude();
-  assert.equal(c.status, 'configured_unverified');
+  assert.equal(c.status, 'configured_not_verified');
   assert.equal(c.lastRequest.stale, true);
   assert.equal(c.lastRequest.staleReason, 'older_version');
   assert.match(c.note, /Historical request/);
@@ -95,7 +95,7 @@ t('current-boot failure is not-working (not hidden)', () => {
     'claude-hub-auto', 'restricted', 'blocked', 'classification_blocked',
     '2026-12-23T07:06:00.000Z', '1.0.0-rc.70', 'boot-now');
   const c = claude();
-  assert.equal(c.status, 'configured_not_working');
+  assert.equal(c.status, 'configuration_error');
   assert.equal(c.lastRequest.current, true); });
 
 const server = fs.readFileSync(path.join(ROOT, 'src/server.js'), 'utf8');

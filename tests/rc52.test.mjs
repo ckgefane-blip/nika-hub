@@ -34,7 +34,7 @@ test('Cloudflare 0 models never checked = Not verified, Never checked',()=>{
  const cf=L.providers.find(p=>p.id==='cloudflare'); assert.equal(cf.status,'not_verified'); assert.equal(cf.checked,'Never checked');});
 test('one counts source: configured/healthy/limited agree',()=>{
  assert.equal(L.providerCounts.configured,2); assert.equal(L.providerCounts.connected,1);
- assert.equal(L.providerCounts.notVerified,1); assert.match(L.healthSub,/2 of 2 connected/);});
+ assert.equal(L.providerCounts.notVerified,1); assert.match(L.healthSub,/2 configured · 1 connected · 1 not verified/);assert.doesNotMatch(L.healthSub,/2 of 2 connected/);});
 test('KPI same window reconciles: 4 requests, 75%, p50 measured',()=>{
  const o=L.overviewStats.today; assert.equal(o.requests,4); assert.equal(o.successRate,75); assert.equal(o.p50,200);});
 test('health reasons name cause, no connect/add advice',()=>{

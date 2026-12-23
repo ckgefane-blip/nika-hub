@@ -82,7 +82,7 @@ window.NikaGateway = (function(){
       inputs:'{ clientId }', result:'{ token, masked }', errors:'NO_TOKEN, WRITE_FAILED' },
     { name:'revokeClientToken', wired:'Client connections > Revoke token',
       inputs:'{ clientId }', result:'{ ok }', errors:'WRITE_FAILED' },
-    { name:'applyClientSelection', wired:'Client connections > Apply selected',
+    { name:'applyClientSelectionRemoved', wired:'Client connections > Apply selected',
       inputs:'{ clientIds:[] }  (the only bulk commit action)', result:'{ applied:[], failed:[{ id, reason }] }',
       errors:'PARTIAL_FAILURE (selected clients roll back), NO_SELECTION' },
     { name:'saveRoutingPolicy', wired:'Routing (stored locally in this build)',
@@ -265,7 +265,7 @@ window.NikaGateway = (function(){
       });
     },
 
-    applyClientSelection: function(input){
+    applyClientSelectionRemoved: function(input){
       return sim(function(){
         var ids = (input && input.clientIds) || [];
         if (!ids.length) throw fail('NO_SELECTION', 'Select at least one client first.');

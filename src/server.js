@@ -34,7 +34,8 @@ const vkey=C.vaultKey(DATA);
 function audit(actor,action,target,detail=''){db.prepare('INSERT INTO audit_log VALUES(?,?,?,?,?,?)').run(id(),actor,action,target,W5.redact(detail).slice(0,500),now());}
 function issueToken(clientId,opts={}){const t='nika_'+crypto.randomBytes(24).toString('base64url');db.prepare('INSERT INTO client_tokens(id,client_id,token_hash,scopes,revoked,created_at,label,suffix) VALUES(?,?,?,?,?,?,?,?)').run(id(),clientId,C.hash(t),opts.scopes||'inference,models',0,now(),opts.label||null,t.slice(-4));return t;}
 {const oldTok=path.join(DATA,'studio-'+'token.txt'),newTok=path.join(DATA,'jael-ai-token.txt');try{if(fs.existsSync(oldTok)&&!fs.existsSync(newTok))fs.renameSync(oldTok,newTok);else if(fs.existsSync(oldTok))fs.unlinkSync(oldTok);}catch{}}
-if(!db.prepare("SELECT id FROM client_tokens WHERE client_id='jael-ai'").get()){const t=issueToken('jael-ai');fs.writeFileSync(path.join(DATA,'jael-ai-token.txt'),t,{mode:0o600});console.log('Jael token written to data/jael-ai-token.txt');}
+// Jael is auto-detected only. No startup registration/token/file creation;
+// token creation is an explicit owner Configure/token action.
 // Admin console auth: per-process random token, injected only into the
 // same-origin console page (see index serving); UI sends it as a custom
 // header, which cross-site pages cannot do (CSRF defence). Client tokens
@@ -184,21 +185,18 @@ function note429(model,e,keyId){
   .run(new Date(Date.now()+secs*1000).toISOString(),'429 daily quota exhausted',keyId);}catch{}
  H.demoteModel(db,model.id,'429 rate limited — this model cools '+secs+'s, other models stay routable',secs*1000);
  return secs;}
-// Automated Local Clients: detect -> register -> scoped token -> write
-// client config backup-first -> verify -> rollback on failure. Runs on
-// launch and every 10 min so newly installed clients connect themselves.
+// Agent opt-in: launch/periodic/refresh detection is read-only. It never
+// registers, tokenises, configures, restores, or connects an agent.
 const hubBase=()=>`http://127.0.0.1:${server.address()?.port||process.env.PORT||8317}`;
 async function verifyClientHealth(token){try{const r=await fetch(hubBase()+'/v1/models',
  {headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(5000)});return r.ok}catch{return false}}
 let autoRunning=false,autoTimer=null;
-async function runAutoClients(reason){if(autoRunning)return null;
- if(!AC.autoEnabled(db)&&!['manual-run','settings-on'].includes(reason))return null; // never forced
- autoRunning=true;
- try{const out=await AC.runAutoConfigure(db,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts()});
-  audit('system','clients.auto_configure',reason,JSON.stringify(out.summary));
-  console.log('Auto clients ('+reason+'):',JSON.stringify(out.summary));return out;}
- catch(e){console.log('Auto clients failed:',e.message);return null;}
+async function refreshDetection(reason){if(autoRunning)return null;autoRunning=true;
+ try{const out=AC.detectAll(db,hubBase(),clientStateOpts());
+  console.log('Agent detection ('+reason+', read-only):',JSON.stringify(out.summary));return out;}
+ catch(e){console.log('Agent detection failed:',e.message);return null;}
  finally{autoRunning=false;}}
+async function runAutoClients(reason){return refreshDetection(reason);} // legacy name, detection only
 function approvedModels(){return db.prepare('SELECT * FROM models WHERE approved=1 AND enabled=1 ORDER BY capacity_class,display_name').all();}
 function hasUsableApprovedModel(){try{return approvedModels().some(m=>providerEnabled(m)&&hasUsableKey(m))}catch{return approvedModels().length>0}}
 function hasProviderKey(){return db.prepare('SELECT COUNT(*)c FROM provider_keys WHERE enabled=1').get().c>0;}
@@ -207,14 +205,22 @@ function clientHandshakes(){const out={};
   out[c.id]={last_seen:c.last_seen||null,
    token_valid:!!db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(c.id)};
  return out;}
+function clientRealRequestOk(){const out={};
+ for(const c of db.prepare('SELECT id FROM clients').all()){
+  const lr=db.prepare('SELECT id,status,created_at,hub_version,boot_id FROM requests WHERE client_id=? ORDER BY created_at DESC LIMIT 1').get(c.id)||null;
+  let cleared=null;try{cleared=JSON.parse(setting('client_status_cleared_'+c.id)||'null')}catch{}
+  const a=CS.assessLastRequest(lr,{version:APP_VERSION,bootId:BOOT_ID,bootAt:BOOT_AT,clearedRequestId:cleared&&cleared.request_id});
+  out[c.id]=!!(a.current&&lr&&(lr.status==='ok'||lr.status==='cached'));}
+ return out;}
 function clientStateOpts(){return {hasApprovedModel:hasUsableApprovedModel(),hasProviderKey:hasProviderKey(),
- base:hubBase(),handshakes:clientHandshakes()};}
-function clientSummary(list){const n=st=>list.filter(c=>c.status===st).length;
- return {installed:list.filter(c=>c.installed).length,connected:n('connected'),detected:n('detected'),needs_manual:n('needs_manual'),
-  not_installed:n('not_installed'),disconnected:n('disconnected'),
-  drifted:list.filter(c=>c.config_drift).length,
-  waiting_model:list.filter(c=>c.next_action==='add_model'||c.next_action==='get_api_key').length,
-  total:list.length};}
+ base:hubBase(),handshakes:clientHandshakes(),realRequestOk:clientRealRequestOk()};}
+function clientSummary(list){const n=st=>list.filter(c=>(c.lifecycle||c.status)===st).length;
+ return {installed:list.filter(c=>c.installed).length,total:list.length,
+  not_detected:n('not_detected'),detected_not_configured:n('detected_not_configured'),
+  configuration_pending:n('configuration_pending'),configured_not_verified:n('configured_not_verified'),
+  connected:n('connected'),configuration_error:n('configuration_error'),disconnected:n('disconnected'),
+  detected:n('detected_not_configured'),needs_manual:n('configuration_error'),
+  not_installed:n('not_detected'),drifted:list.filter(c=>c.config_drift).length,waiting_model:0};}
 function modelEntry(m){const pool=db.prepare('SELECT * FROM capacity_pools WHERE model_id=?').get(m.id);
  return {id:m.id,upstream_id:m.upstream_id,display_name:m.display_name,provider:m.provider_id,capacity_class:GW.effectiveClass(m),stored_capacity_class:m.capacity_class,price_in:m.price_in??null,price_out:m.price_out??null,modality:H.modalityOf(m),modalities:H.modalitiesOf(m),context_limit:m.context_limit,capabilities:JSON.parse(m.capabilities||'{}'),quota_remaining:pool?pool.quota_tokens:null,expires_at:pool?.expires_at||null,reset_at:pool?.reset_at||null,quality:m.quality,reliability:m.reliability,speed:m.speed,health:H.healthOf(db,m.id),approved:!!m.approved,enabled:!!m.enabled,source:m.source,created_at:m.created_at,object:'model'};}
 // Upserts preserve owner-measured/disabled state: quality, reliability,
@@ -937,7 +943,7 @@ route('POST','/v1/messages/count_tokens',async(req,res)=>{const client=requireSc
  const chars=JSON.stringify(canon.messages).length+JSON.stringify(canon.tools||[]).length;
  send(res,200,{input_tokens:Math.ceil(chars/4),estimated:true,method:'chars/4 estimate'});});
 route('GET','/readyz',(req,res)=>send(res,200,{status:'ready',models:approvedModels().length}));
-route('GET','/nika/v1/capabilities',(req,res)=>send(res,200,{api_versions:['v1'],inference:{chat_completions:true,responses:true,anthropic_messages:true,embeddings:true,streaming:true,cancellation:true},features:{tools:true,structured_outputs:true,vision:true,mcp:true,fusion:true,compression:true,hedging:true,discovery_watchers:true,connect_flow:true,circuit_breaker:true,sticky_sessions:true,idempotency:true,prometheus_metrics:true,client_detection:true,auto_client_configuration:true,playground:true,command_palette:true,modalities:P567.MODALITY_IDS,keys_depth:true,analytics:true,logs_inspector:true,degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused()},classification:{supported:C.CLASSES,default:'internal',external_client_default:'internal',per_client:true},attribution:{provider:true,upstream_model:true,hub_model:true,fallback:true,mapped_to_auto:true},model_mapping:{specific_chat_name_maps_to_eligible_auto:true,paid_ceiling_respected:true,local_only_respected:true},virtual_models:['auto:free-first','auto:best','auto:private','auto:goal',...H.listChains(db).map(c=>c.callable)]}));
+route('GET','/nika/v1/capabilities',(req,res)=>send(res,200,{api_versions:['v1'],inference:{chat_completions:true,responses:true,anthropic_messages:true,embeddings:true,streaming:true,cancellation:true},features:{tools:true,structured_outputs:true,vision:true,mcp:true,fusion:true,compression:true,hedging:true,discovery_watchers:true,connect_flow:true,circuit_breaker:true,sticky_sessions:true,idempotency:true,prometheus_metrics:true,client_detection:true,auto_client_configuration:false,agent_opt_in_configuration:true,playground:true,command_palette:true,modalities:P567.MODALITY_IDS,keys_depth:true,analytics:true,logs_inspector:true,degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused()},classification:{supported:C.CLASSES,default:'internal',external_client_default:'internal',per_client:true},attribution:{provider:true,upstream_model:true,hub_model:true,fallback:true,mapped_to_auto:true},model_mapping:{specific_chat_name_maps_to_eligible_auto:true,paid_ceiling_respected:true,local_only_respected:true},virtual_models:['auto:free-first','auto:best','auto:private','auto:goal',...H.listChains(db).map(c=>c.callable)]}));
 route('GET','/nika/v1/runtime',(req,res)=>send(res,200,{short_name:'NIKA HUB',...gatewayEvidence()}));
 route('GET','/openapi.json',(req,res)=>send(res,200,require('./openapi')));
 route('GET','/v1/models',(req,res)=>{const client=requireScope(req,res,'models','inference');if(!client)return;
@@ -1032,7 +1038,7 @@ route('POST','/nika/v1/client/handshake',async(req,res)=>{const c=requireScope(r
 route('GET','/nika/v1/client/usage',(req,res)=>{const c=requireScope(req,res,'inference','models');if(!c)return;
  send(res,200,db.prepare('SELECT COUNT(*)requests,COALESCE(SUM(tokens),0)tokens,COALESCE(SUM(cost_usd),0)cost FROM usage_ledger WHERE client_id=?').get(c.client_id));});
 // Admin API (loopback console; owner session = local trust, documented)
-route('GET','/api/overview',(req,res)=>send(res,200,{brain:HUB2.brainStatus(db),router_mode:HUB2.routerMode(db),ledger:C.ledger(db),models:approvedModels().length,proposals:db.prepare("SELECT COUNT(*)c FROM discovery_proposals WHERE status='pending'").get().c,requests:db.prepare('SELECT COUNT(*)c FROM requests').get().c,alerts:db.prepare('SELECT * FROM alerts ORDER BY at DESC LIMIT 10').all(),paid_ceiling_usd:+setting('paid_ceiling_usd'),presets:db.prepare('SELECT COUNT(*)c FROM catalog_presets').get().c,presets_verified:db.prepare('SELECT COUNT(*)c FROM catalog_presets WHERE verified=1').get().c,watchers:D.watcherStatus(db),degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused(),update_feed:!!setting('update_manifest_url'),connected_providers:db.prepare('SELECT COUNT(DISTINCT p.id)c FROM providers p JOIN provider_keys k ON k.provider_id=p.id AND k.enabled=1 WHERE p.enabled=1').get().c,configured_providers:db.prepare('SELECT COUNT(DISTINCT provider_id)c FROM provider_keys WHERE enabled=1').get().c,degraded_providers:db.prepare('SELECT COUNT(*)c FROM providers WHERE enabled=0').get().c,provider_keys:db.prepare('SELECT COUNT(*)c FROM provider_keys WHERE enabled=1').get().c,playground_ok:db.prepare("SELECT COUNT(*)c FROM requests WHERE client_id='nika-playground' AND status IN ('ok','cached')").get().c,clients_connected:AC.statusList(db,clientStateOpts()).filter(c=>c.status==='connected').length,clients_detected:AC.statusList(db,clientStateOpts()).filter(c=>c.status==='detected').length,has_provider_key:hasProviderKey(),has_usable_model:hasUsableApprovedModel(),clients:db.prepare('SELECT COUNT(*)c FROM clients WHERE enabled=1').get().c,jael:(()=>{const j=db.prepare("SELECT id,name,enabled,last_seen,profile FROM clients WHERE id='jael-ai'").get()||null;const st=AC.statusList(db,clientStateOpts()).find(c=>c.id==='jael-ai');return j?{...j,status:st?st.status:'not_installed'}:null})()}));
+route('GET','/api/overview',(req,res)=>send(res,200,{brain:HUB2.brainStatus(db),router_mode:HUB2.routerMode(db),ledger:C.ledger(db),models:approvedModels().length,proposals:db.prepare("SELECT COUNT(*)c FROM discovery_proposals WHERE status='pending'").get().c,requests:db.prepare('SELECT COUNT(*)c FROM requests').get().c,alerts:db.prepare('SELECT * FROM alerts ORDER BY at DESC LIMIT 10').all(),paid_ceiling_usd:+setting('paid_ceiling_usd'),presets:db.prepare('SELECT COUNT(*)c FROM catalog_presets').get().c,presets_verified:db.prepare('SELECT COUNT(*)c FROM catalog_presets WHERE verified=1').get().c,watchers:D.watcherStatus(db),degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused(),update_feed:!!setting('update_manifest_url'),connected_providers:db.prepare('SELECT COUNT(DISTINCT p.id)c FROM providers p JOIN provider_keys k ON k.provider_id=p.id AND k.enabled=1 AND k.last_test_ok=1 WHERE p.enabled=1').get().c,configured_providers:db.prepare('SELECT COUNT(*)c FROM providers').get().c,detected_providers:db.prepare('SELECT COUNT(*)c FROM catalog_presets').get().c,degraded_providers:db.prepare('SELECT COUNT(*)c FROM providers WHERE enabled=0').get().c,provider_keys:db.prepare('SELECT COUNT(*)c FROM provider_keys WHERE enabled=1').get().c,playground_ok:db.prepare("SELECT COUNT(*)c FROM requests WHERE client_id='nika-playground' AND status IN ('ok','cached')").get().c,clients_connected:AC.statusList(db,clientStateOpts()).filter(c=>c.lifecycle==='connected').length,clients_detected:AC.statusList(db,clientStateOpts()).filter(c=>c.lifecycle==='detected_not_configured').length,has_provider_key:hasProviderKey(),has_usable_model:hasUsableApprovedModel(),clients:db.prepare('SELECT COUNT(*)c FROM clients WHERE enabled=1').get().c,jael:(()=>{const j=db.prepare("SELECT id,name,enabled,last_seen,profile FROM clients WHERE id='jael-ai'").get()||null;const st=AC.statusList(db,clientStateOpts()).find(c=>c.id==='jael-ai');return j?{...j,status:st?st.lifecycle:'not_detected',lifecycle:st?st.lifecycle:'not_detected'}:null})()}));
 route('GET','/api/catalog',(req,res)=>send(res,200,{presets:db.prepare('SELECT * FROM catalog_presets ORDER BY verified DESC,name').all().map(pr=>({...pr,get_key_url:getKeyUrl(pr),search_terms:searchTerms(pr)}))}));
 route('GET','/api/models',(req,res)=>send(res,200,{models:db.prepare('SELECT * FROM models ORDER BY created_at DESC').all().map(modelEntry)}));
 route('POST','/api/models/reset',async(req,res)=>{const b=await body(req);
@@ -1056,7 +1062,7 @@ route('POST','/api/models/reset',async(req,res)=>{const b=await body(req);
  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
  audit('owner','models.reset_all',before.models+' models',
   before.proposals+' proposals; provider keys '+(removeKeys?'removed ('+before.provider_keys+')':'kept'));
- const clients=await runAutoClients('models-reset');
+ const clients=await refreshDetection('models-reset');
  send(res,200,{ok:true,removed:before,provider_keys_removed:removeKeys,
   provider_keys_kept:!removeKeys,models_now:0,proposals_now:0,
   clients:clients?clients.summary:null,
@@ -1064,10 +1070,8 @@ route('POST','/api/models/reset',async(req,res)=>{const b=await body(req);
    :'All models and proposals removed; provider keys kept. Reconnect/Test a provider or run Discovery to propose models again.'});});
 // Reset to default: remove ALL owner config — providers, keys, models,
 // proposals, clients/tokens, chains, quota, history, settings — and
-// restore the factory originals (default settings, Jael client,
-// routing profiles, catalog presets, quality suites). Typed confirm
-// required; admin-gated like every /api route. A fresh Jael token is
-// issued (the old one dies with its row) and written to the token file.
+// restore factory originals (settings, routing profiles, catalog presets,
+// quality suites; no agent row/token). Typed confirm required.
 async function resetToDefault(req,res){const b=await body(req);
  if(b.confirm!=='RESET TO DEFAULT')
   return err(res,400,'confirm_required','Type RESET TO DEFAULT to confirm removing all config, models, keys and clients and restoring the original defaults.');
@@ -1085,21 +1089,18 @@ async function resetToDefault(req,res){const b=await body(req);
   seedDefaults(db);seedCatalog(db);W5.seedSuites(db,id,now);
   db.exec('COMMIT');
  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
- const t=issueToken('jael-ai');
- try{fs.writeFileSync(path.join(DATA,'jael-ai-token.txt'),t,{mode:0o600});}catch{}
  audit('owner','system.reset_to_default','all config',
   JSON.stringify(removed));
  send(res,200,{ok:true,removed,clients_restored:clientsRestored,
   restored:{clients:count('clients'),catalog_presets:count('catalog_presets'),
    routing_profiles:count('routing_profiles'),settings:count('settings'),
    quality_suites:count('quality_suites'),models:0,provider_keys:0},
-  note:'All config, models, keys and clients removed; factory defaults restored (Jael client with a fresh token, catalog presets, routing profiles, default settings). Detected local clients re-register on the next auto-configure cycle; connect providers and add models to start again.'});}
+  note:'All config, models, keys and clients removed; factory defaults restored (catalog presets, routing profiles, default settings; no agent registered/tokenised/configured). Agents are auto-detected only; configure each individually. Connect providers and add models to start again.'});}
 route('POST','/api/reset-to-default',resetToDefault);
 route('POST','/api/system/reset-to-default',resetToDefault);
 // Scoped resets. config = settings/appearance only (connections, models,
 // keys, clients and history kept). connections = providers/keys/models/
-// clients removed (settings and history kept, Jael re-seeded with a
-// fresh token). full = reset-to-default. Client original configs are
+// clients removed (settings and history kept; no agent re-seeded/tokenised). full = reset-to-default. Client original configs are
 // restored before any token is revoked in connections/full.
 route('POST','/api/reset-scope',async(req,res)=>{const b=await body(req);
  const scope=b.scope;
@@ -1138,15 +1139,13 @@ route('POST','/api/reset-scope',async(req,res)=>{const b=await body(req);
   for(const k of ['model_overrides','health_notifications','model_health',
    'model_cooldowns','auto_clients_state','circuit_state','bandit_stats'])
    db.prepare('DELETE FROM settings WHERE k=?').run(k);
-  seedDefaults(db); // re-seeds Jael client row only (settings kept via IGNORE)
+  seedDefaults(db); // settings/profiles only; no agent row/token
   db.exec('COMMIT');}catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
- const t=issueToken('jael-ai');
- try{fs.writeFileSync(path.join(DATA,'jael-ai-token.txt'),t,{mode:0o600});}catch{}
  audit('owner','system.reset_connections','connections',JSON.stringify(removed));
  send(res,200,{ok:true,scope,removed,clients_restored:clientsRestored,
   kept:{settings:count('settings'),requests:count('requests'),
    usage_ledger:count('usage_ledger'),catalog_presets:count('catalog_presets')},
-  note:'Providers, keys, models, proposals and clients removed; client original configs restored first. Settings and history kept; Jael re-seeded with a fresh token.'});});
+  note:'Providers, keys, models, proposals and clients removed; client original configs restored first. Settings and history kept; no agent was registered, tokenised, or configured.'});});
 // ---- Phase 3 Models hero: modalities, budget, strategy, chains, pressure, queue ----
 route('GET','/api/models/hero',(req,res)=>send(res,200,H.hero(db)));
 // Live model health probes: ONE lightweight GET /models per provider per
@@ -1443,14 +1442,14 @@ route('POST','/api/proposals/bulk',async(req,res)=>{
   catch(e){results.push({id:pr.id,model_id:pr.model_id,ok:false,error:String(e.message||e)});}}
  const done=results.filter(r=>r.ok).length;
  audit('owner','proposals.bulk_'+action,done+'/'+results.length);
- if(action==='add'&&done)setImmediate(()=>runAutoClients('model-added'));
+ /* model Add never configures agents */
  send(res,200,{ok:true,action,mode:b.mode||'selected',requested:results.length,
   done,failed:results.length-done,results,
   remaining:db.prepare("SELECT COUNT(*)c FROM discovery_proposals WHERE status='pending'").get().c});});
 route('POST','/api/proposals/:id/add',async(req,res,p)=>{const pr=db.prepare('SELECT * FROM discovery_proposals WHERE id=?').get(p.id);if(!pr)return err(res,404,'not_found','Proposal');
  if(GW.isPseudoModelId(pr.model_id))return err(res,400,'pseudo_proposal','This is a catalog/page-change notice, not a model — review it, then dismiss. It cannot be added as a model.');
  if(pr.status!=='pending')return err(res,409,'not_pending','Proposal is '+pr.status);
- send(res,200,{added:addProposal(pr),dropdown:true});setImmediate(()=>runAutoClients('model-added'));});
+ send(res,200,{added:addProposal(pr),dropdown:true});});
 route('POST','/api/proposals/:id/dismiss',async(req,res,p)=>{const pr=db.prepare('SELECT * FROM discovery_proposals WHERE id=?').get(p.id);
  if(!pr)return err(res,404,'not_found','Proposal');
  db.prepare("UPDATE discovery_proposals SET status='dismissed' WHERE id=?").run(p.id);
@@ -1816,7 +1815,7 @@ const SETTINGS_ALLOWLIST=new Set(['paid_ceiling_usd','default_classification','l
  'external_routing_paused','degraded_mode','compression','hedge_ms','retry_budget_ms','max_attempts',
  'circuit_threshold','circuit_cooldown_ms','console_rate_limit','health_probe_interval_min',
  'quality_schedule','quality_schedule_suite','quality_floor','scoring_weights','routing_strategy',
- 'routing_weights','manual_order','active_routing_profile','auto_configure_clients','approval_owner_session',
+ 'routing_weights','manual_order','active_routing_profile','approval_owner_session',
  'alert_notify','alert_per_request_cap','alert_threshold_pct','alert_unusual_usage',
  'backup_schedule','backup_time','backup_retention_days','metadata_retention_days','provider_policy_ack',
  'telemetry','body_capture','update_manifest_url','owner_name','owner_avatar','model_timeout_s',
@@ -1856,8 +1855,7 @@ route('POST','/api/settings',async(req,res)=>{const b=await body(req);
  for(const[k,v]of Object.entries(b)){if(k.startsWith('confirm_'))continue;
   db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k,String(v));}
  audit('owner','settings',JSON.stringify(Object.keys(b)));
- if(b.auto_configure_clients!==undefined)db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('auto_configure_opt_in',String(b.auto_configure_clients)==='1'?'1':'0');
- let auto=null;if(String(b.auto_configure_clients)==='1')auto=await runAutoClients('settings-on');
+ let auto=null; // legacy auto_configure_clients is rejected as unknown and can never bypass per-agent consent
  const committed={};for(const k of Object.keys(b))if(!k.startsWith('confirm_'))committed[k]=setting(k);
  send(res,200,{ok:true,settings:committed,auto_clients:auto?auto.summary:null,
   external_routing_paused:externalPaused(),
@@ -2009,45 +2007,38 @@ route('POST','/api/proposals/:id/remind',async(req,res,p)=>{const b=await body(r
  catch{db.prepare("UPDATE discovery_proposals SET status='remind_later' WHERE id=?").run(p.id);}
  audit('owner','proposal.remind',pr.model_id,'until '+until);
  send(res,200,{remind_later:true,id:p.id,remind_until:until});});
+route('POST','/api/clients/:id/configure/preview',async(req,res,p)=>{await body(req).catch(()=>({}));
+ const def=AC.clientDefs().find(d=>d.id===p.id);
+ if(!def)return err(res,404,'not_found','Supported agent not found');
+ send(res,200,{ok:true,preview:AC.previewConfigure(db,def,hubBase(),clientStateOpts()),
+  note:'Preview only — nothing was registered, tokenised, written, restored, or connected.'});});
+route('POST','/api/clients/:id/configure',async(req,res,p)=>{const b=await body(req);
+ const def=AC.clientDefs().find(d=>d.id===p.id);
+ if(!def)return err(res,404,'not_found','Supported agent not found');
+ if(b.confirm!==true||!b.preview_id)
+  return err(res,409,'preview_confirmation_required','Open this agent\u2019s Configure preview and confirm that exact preview. Nothing was written.');
+ if(!W5.agentProfiles(db)[p.id]?.classification_default)
+  W5.setAgentProfile(db,p.id,{classification_default:'internal'});
+ const out=await AC.configureOne(db,def,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts(),ownerConfirmed:true,previewId:b.preview_id});
+ audit('owner','client.configure',p.id,out.lifecycle);
+ send(res,out.error==='preview_confirmation_required'?409:200,out);});
 route('POST','/api/clients/:id/repair',async(req,res,p)=>{const b=await body(req);
  const def=AC.clientDefs().find(d=>d.id===p.id);
  const cl=db.prepare('SELECT * FROM clients WHERE id=?').get(p.id);
  if(!def&&!cl)return err(res,404,'not_found','Client');
- const row=cl||{id:p.id,enabled:1,last_seen:null,profile:'auto:free-first',budget_usd:0,config_path:null};
  const status=enrichClients(AC.statusList(db,clientStateOpts())).find(c=>c.id===p.id)||null;
- const health={client:row.id,enabled:!!row.enabled,last_seen:row.last_seen,profile:row.profile,budget_usd:row.budget_usd,
-  config_path:row.config_path||status?.config_path||null,
-  config_exists:status?.config_exists??null,registered:!!cl,
-  token_active:!!db.prepare('SELECT id FROM client_tokens WHERE client_id=? AND revoked=0').get(p.id)};
- // Adapter-specific preview: same values Apply would write (N19).
- const via=def?.via||'custom';
- const preview=via==='anthropic'
-  ?{adapter:'claude-settings',base_url:hubBase(),env:{ANTHROPIC_BASE_URL:hubBase(),ANTHROPIC_MODEL:'claude-hub-auto'},model:'claude-hub-auto',token:'Hub token (generated on apply, shown in config only)'}
-  :via==='mcp'||def?.format==='manual'
-  ?{adapter:'manual',manual_steps:status?.manual_steps||null,
-    note:def?.manual||'Manual setup — Hub cannot write this client config.'}
-  :{adapter:def?.format||'custom',base_url:hubBase(),model:row.profile,profile:row.profile,
-    token:'Hub token (generated on apply)'};
- if(b.dry_run!==false)return send(res,200,{dry_run:true,health,preview,status,
-  actions:def?.format==='manual'?['Manual setup required — follow the adapter steps; no config will be written']
-   :hasUsableApprovedModel()?['rewrite client config to Hub loopback','keep profile/budget','backup existing config first']
-   :['Detected only — no config rewrite until a provider key is tested and a model is Added']});
- if(status&&(status.opted_out||status.status==='disconnected')&&
-  b.explicit_reconnect!==true&&b.confirm!==true)
-  return err(res,409,'opted_out','This client was intentionally disconnected. Repair will not reverse that — use Reconnect explicitly.');
- if(def?.format==='manual')
-  return send(res,200,{repaired:false,status:'needs_manual',health,preview,
-   manual_steps:status?.manual_steps||null,
-   note:'Manual adapter — follow the steps, then send a message; Hub marks traffic verified from the real request.'});
- const auto=def?await AC.reconnect(db,p.id,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts()}):null;
- if(auto){audit('owner','client.repair',p.id,auto.status);
-  const after=enrichClients(AC.statusList(db,clientStateOpts())).find(c=>c.id===p.id)||null;
-  return send(res,200,{repaired:auto.status==='connected',health,...auto,client:after,
-   summary:clientSummary(AC.statusList(db,clientStateOpts()))});}
- let backup=null;if(row.config_path&&fs.existsSync(row.config_path)){backup=row.config_path+'.nika-backup';if(!fs.existsSync(backup))fs.copyFileSync(row.config_path,backup);}
- if(row.config_path)fs.writeFileSync(row.config_path,JSON.stringify(preview,null,2));
- db.prepare('UPDATE clients SET enabled=1 WHERE id=?').run(p.id);audit('owner','client.repair',p.id);
- send(res,200,{repaired:true,health,applied:preview,backup,rollback:backup?`restore ${backup}`:null});});
+ const preview=def?AC.previewConfigure(db,def,hubBase(),clientStateOpts()):null;
+ if(b.dry_run!==false)return send(res,200,{dry_run:true,preview,status,
+  actions:['Preview only — confirm this exact preview to configure only this agent']});
+ if(!def)return err(res,409,'manual_configure_required','Custom clients are not written by Hub; configure the app manually with its Hub token.');
+ if(b.confirm!==true||!b.preview_id)
+  return err(res,409,'preview_confirmation_required','Repair requires this agent\u2019s Configure preview confirmation. Nothing was written.');
+ const out=await AC.reconnect(db,p.id,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts(),ownerConfirmed:true,previewId:b.preview_id});
+ audit('owner','client.repair',p.id,out.lifecycle);
+ const after=enrichClients(AC.statusList(db,clientStateOpts())).find(c=>c.id===p.id)||null;
+ send(res,out.error==='preview_confirmation_required'?409:200,
+  {repaired:['configured_not_verified','connected'].includes(out.lifecycle),...out,client:after,
+   summary:clientSummary(AC.statusList(db,clientStateOpts()))});});
 const qualityJobs=new Map(); // suiteId -> {cancelled,started_at,models_done}
 async function runQualitySuite(suite,opts={}){const prompts=JSON.parse(suite.prompts||'[]');
  const cls=C.effectiveClassification(opts.classification);
@@ -2333,7 +2324,7 @@ route('POST','/api/clients/:id/status/refresh',async(req,res,p)=>{await body(req
   message:'Displayed last-request status refreshed. History kept in Activity. Send a new request from '+cl.name+' to verify '+APP_VERSION+'.'});});
 route('GET','/api/clients/detect',(req,res)=>send(res,200,{clients:AC.statusList(db,clientStateOpts()),
  auto_configure:AC.autoEnabled(db),
- note:'Hub auto-detects clients on launch and shows them Detected — not Connected. Choose any approved provider/model (free, limited-time, paid within ceiling, or local — no client is tied to one provider) -> get its API key -> paste key -> Connect & test -> discover -> Add model -> only then Connected (config written backup-first, verified, rollback on failure).'}));
+ note:'Hub auto-detects agents read-only: Detected — not configured. Each agent has its own Configure preview + confirmation. Detection/registration/token/config alone is never Connected; Connected requires a successful real request.'}));
 function enrichClients(list){
  const bootCtx={version:APP_VERSION,bootId:BOOT_ID,bootAt:BOOT_AT};
  return list.map(c=>{
@@ -2345,8 +2336,8 @@ function enrichClients(list){
  let backupAt=null;
  if(c.backup_path&&fs.existsSync(c.backup_path))
   try{backupAt=fs.statSync(c.backup_path).mtime.toISOString()}catch{}
- return{...c,configured:c.status==='connected'||!!c.config_points_hub,
-  hub_verified:c.status==='connected',
+ return{...c,configured:['configured_not_verified','connected'].includes(c.lifecycle),
+  hub_verified:c.lifecycle==='connected'&&verified,
   traffic_verified:verified,request_count:tr?.n||0,
   last_request_status:lr?.status||null,last_request_current:!!assess.current,
   last_request_at:tr?.last||null,backup_created_at:backupAt,
@@ -2366,16 +2357,20 @@ route('POST','/api/clients/detect/scan',(req,res)=>{
   proposed:clients.filter(c=>c.installed&&c.status!=='connected')
    .map(c=>({id:c.id,status:c.status,next_action:c.next_action})),
   note:'Read-only scan — no client config written. Apply is a separate explicit action.'});});
-route('POST','/api/clients/auto/run',async(req,res)=>{const b=await body(req).catch(()=>({}));
- if(b.dry_run||b.scan){const clients=enrichClients(AC.statusList(db,clientStateOpts()));
-  return send(res,200,{dry_run:true,writes:0,enabled:AC.autoEnabled(db),
-   summary:clientSummary(clients),clients});}
- const out=await runAutoClients('manual-run');
- send(res,200,out||{enabled:AC.autoEnabled(db),clients:enrichClients(AC.statusList(db,clientStateOpts()))});});
-route('POST','/api/clients/restore-all',async(req,res)=>{const out=AC.restoreAll(db);
- audit('owner','clients.restore_all',String(out.restored));send(res,200,{...out,note:'Every client original config restored and Hub tokens revoked. Auto-configuration will not reconnect them until you reconnect each one.'});});
-route('POST','/api/clients/disconnect-all',async(req,res)=>{const out=AC.restoreAll(db);
- audit('owner','clients.disconnect_all',String(out.disconnected));send(res,200,{...out,note:'All clients disconnected, original configs restored, tokens revoked.'});});
+route('POST','/api/clients/auto/run',async(req,res)=>{await body(req).catch(()=>({}));
+ const out=await refreshDetection('manual-refresh');
+ send(res,200,{dry_run:true,writes:0,enabled:false,auto_configure:false,
+  summary:out?out.summary:clientSummary(AC.statusList(db,clientStateOpts())),
+  clients:enrichClients(AC.statusList(db,clientStateOpts())),
+  note:'Detection refresh only. Bulk/automatic agent configuration is removed; configure each agent individually.'});});
+route('POST','/api/clients/restore-all',async(req,res)=>{const b=await body(req).catch(()=>({}));
+ if(b.confirm!==true)return err(res,409,'confirmation_required','Bulk disconnect/restore requires explicit confirmation. Nothing was changed.');
+ const out=AC.restoreAll(db,{ownerConfirmed:true});
+ audit('owner','clients.restore_all',String(out.restored));send(res,200,{...out,note:'Hub entries removed by merge, native edits preserved, Hub tokens revoked. Hub will not reconnect any agent automatically.'});});
+route('POST','/api/clients/disconnect-all',async(req,res)=>{const b=await body(req).catch(()=>({}));
+ if(b.confirm!==true)return err(res,409,'confirmation_required','Bulk disconnect requires explicit confirmation. Nothing was changed.');
+ const out=AC.restoreAll(db,{ownerConfirmed:true});
+ audit('owner','clients.disconnect_all',String(out.disconnected));send(res,200,{...out,note:'All configured clients disconnected by your confirmation; native edits preserved, tokens revoked.'});});
 route('POST','/api/clients/:id/disconnect',async(req,res,p)=>{let out=AC.disconnect(db,p.id);
  if(!out){const cl=db.prepare('SELECT id FROM clients WHERE id=?').get(p.id);
   if(!cl)return err(res,404,'not_found','Client');
@@ -2383,33 +2378,42 @@ route('POST','/api/clients/:id/disconnect',async(req,res,p)=>{let out=AC.disconn
   const revoked=db.prepare('UPDATE client_tokens SET revoked=1 WHERE client_id=? AND revoked=0').run(p.id).changes;
   out={disconnected:true,client:p.id,revoked,custom:true};}
  audit('owner','client.disconnect',p.id);
- send(res,200,{...out,note:'Original config restored, token revoked. Auto-configuration will not reconnect it until you reconnect.'});});
-route('POST','/api/clients/:id/reconnect',async(req,res,p)=>{
- if(!W5.agentProfiles(db)[p.id]?.classification_default)
-  W5.setAgentProfile(db,p.id,{classification_default:'internal'});
- let out=await AC.reconnect(db,p.id,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts()});
- if(!out){const cl=db.prepare('SELECT id FROM clients WHERE id=?').get(p.id);
-  if(!cl)return err(res,404,'not_found','Client');
-  db.prepare('UPDATE clients SET enabled=1 WHERE id=?').run(p.id);
-  out={status:'detected',client:p.id,custom:true,note:'Enabled by your choice; Connected after first verified Hub request.'};}audit('owner','client.reconnect',p.id,out.status);
- send(res,200,out);});
+ send(res,200,{...out,note:'Hub entries removed by merge, native edits preserved, token revoked. Hub will not reconnect it automatically.'});});
+route('POST','/api/clients/:id/reconnect',async(req,res,p)=>{const b=await body(req);
+ const def=AC.clientDefs().find(d=>d.id===p.id);
+ if(def){
+  if(b.confirm!==true||!b.preview_id)
+   return err(res,409,'preview_confirmation_required','Open this agent\u2019s Configure preview and confirm that exact preview. Nothing was written.');
+  if(!W5.agentProfiles(db)[p.id]?.classification_default)
+   W5.setAgentProfile(db,p.id,{classification_default:'internal'});
+  const out=await AC.reconnect(db,p.id,hubBase(),{verifyHealth:verifyClientHealth,...clientStateOpts(),ownerConfirmed:true,previewId:b.preview_id});
+  audit('owner','client.configure',p.id,out.lifecycle);
+  return send(res,out.error==='preview_confirmation_required'?409:200,out);}
+ const cl=db.prepare('SELECT id FROM clients WHERE id=?').get(p.id);
+ if(!cl)return err(res,404,'not_found','Client');
+ if(b.confirm!==true)return err(res,409,'confirmation_required','Confirm enabling only this custom client. Nothing was changed.');
+ db.prepare('UPDATE clients SET enabled=1 WHERE id=?').run(p.id);
+ audit('owner','client.enable',p.id);
+ send(res,200,{id:p.id,lifecycle:'detected_not_configured',status:'detected_not_configured',custom:true,
+  note:'Enabled by your choice; Detected — not configured until its app is set up and a real request succeeds.'});});
 route('POST','/api/clients/detect/import',async(req,res)=>{const b=await body(req);
- const found=W.detectClients(db);const want=b.ids||found.filter(c=>c.installed).map(c=>c.id);
- const imported=[];
- for(const cid of want){const c=found.find(x=>x.id===cid);if(!c)continue;
+ if(!Array.isArray(b.ids)||!b.ids.length)
+  return err(res,400,'explicit_ids_required','Choose the exact detected agent(s) to register. Detection alone registers nothing and bulk import is removed.');
+ const found=W.detectClients(db);const imported=[];
+ for(const cid of b.ids){const c=found.find(x=>x.id===cid);if(!c)continue;
   const exists=db.prepare('SELECT id FROM clients WHERE id=?').get(cid);
   if(!exists){db.prepare('INSERT INTO clients(id,name,kind,version,enabled,budget_usd,profile,config_path,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
     .run(cid,c.name,c.kind,'',1,0,'auto:free-first',c.config_path,now());
-   imported.push({id:cid,token:issueToken(cid)});}
-  else if(c.config_path)db.prepare('UPDATE clients SET config_path=COALESCE(config_path,?) WHERE id=?').run(c.config_path,cid);}
+   imported.push({id:cid,lifecycle:'detected_not_configured',token:b.create_token===true?issueToken(cid):null});}
+  else imported.push({id:cid,lifecycle:'detected_not_configured',already_registered:true,token:null});}
  audit('owner','clients.import',imported.map(x=>x.id).join(','));
- send(res,200,{imported,note:'Tokens shown once — store each in its client. Jael stays #1.'});});
+ send(res,200,{imported,note:'Registered only the exact agent(s) you chose. No token was created unless create_token was explicitly true; registration is not Connected.'});});
 route('POST','/api/clients/:id/rollback',async(req,res,p)=>{
  const out=AC.disconnect(db,p.id);
  if(!out)return err(res,404,'not_found','Client');
  audit('owner','client.rollback',p.id,JSON.stringify(out.rolled_back));
  send(res,200,{rolled_back:!!out.rolled_back,client:p.id,restored:out.rolled_back,revoked:out.revoked,
-  note:'Original config restored and client disconnected; auto-configuration respects this until you reconnect.'});});
+  note:'Hub entries removed by merge, native edits preserved, client disconnected; Hub will not reconnect it automatically.'});});
 // ---- Wave 4: request tracing detail ----
 route('GET','/api/traffic/:id',(req,res,p)=>{
  const r=db.prepare('SELECT * FROM requests WHERE id=?').get(p.id);
@@ -3535,13 +3539,13 @@ async function start(port){
  startInfo={...info,url:publishEndpoint(info)};
  if(info.fallback)console.log(`Port ${info.preferred} was already in use`+
   (info.existingHub&&info.existingHub.isHub?` by NIKA Hub ${info.existingHub.version}`:' by another program')+
-  ` — Hub is running on ${startInfo.url} instead. Clients are updated to this endpoint.`);
+  ` — Hub is running on ${startInfo.url} instead. Detected agents are not rewritten; configured agents keep their existing endpoint until you Configure them again.`);
  console.log(`NIKA Hub ${startInfo.url}`);
  D.startWatchers(db,{decKey:k=>C.dec(vkey,k.secret_enc),ssrfCheck:C.ssrfCheck});
  try{HUB2.startBrain(db,{approvedModels,providerEnabled,hasUsableKey,
   probeHealth:probeModelHealth});}catch(e){console.log('brain start:',e.message);}
- C.expiryAlerts(db);runAutoClients('launch'); // writes client configs with the real (possibly dynamic) endpoint
- if(!autoTimer){autoTimer=setInterval(()=>runAutoClients('periodic'),10*60*1000);autoTimer.unref();}
+ C.expiryAlerts(db);refreshDetection('launch'); // read-only detection only
+ if(!autoTimer){autoTimer=setInterval(()=>refreshDetection('periodic'),10*60*1000);autoTimer.unref();}
  if(!global.__nikaQualityTimer){global.__nikaQualityTimer=setInterval(async()=>{try{
    const at=setting('quality_schedule');if(!at)return;
    const d=new Date(),hhmm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');

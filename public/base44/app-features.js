@@ -285,7 +285,7 @@
     return c.kind && /Desktop/i.test(c.kind) ? 'grid' : (c.kind && /Editor|Extension/i.test(c.kind) ? 'layers' : 'plug');
   }
   function clientRow(c){
-    var connected = c.state === 'connected';
+    var connected = c.lifecycle === 'connected' || c.state === 'connected';
     var busy = M.testing[c.id] === 'busy';
     var res = M.testing[c.id];
     var acts = [];
@@ -298,9 +298,7 @@
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
       acts.push('<button class="btn btn-xs btn-danger" data-act="client-disconnect" data-id="'+esc(c.id)+'">Disconnect</button>');
     } else {
-      acts.push(c.manual
-        ? '<button class="btn btn-xs btn-primary" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>'
-        : '<button class="btn btn-xs btn-primary" data-act="client-connect" data-id="'+esc(c.id)+'">Connect</button>');
+      if(c.lifecycle!=='not_detected')acts.push('<button class="btn btn-xs btn-primary" data-act="client-configure" data-id="'+esc(c.id)+'">Configure</button>');
       acts.push('<button class="btn btn-xs" data-act="client-test" data-id="'+esc(c.id)+'"'+(busy?' disabled':'')+'>'+(busy?'Testing…':'Test')+'</button>');
       if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
@@ -314,7 +312,7 @@
       '<span class="pmark" style="width:34px;height:34px;border-radius:9px;background:var(--surface-3);color:var(--muted)">'+icon(clientIcon(c),16)+'</span>'+
       '<div style="min-width:0">'+
         '<div class="cl-name">'+esc(c.name)+
-          '<span class="pill '+(connected?'pill-ok':c.status==='configured_not_working'?'pill-err':'pill-mute')+'"><span class="d"></span>'+(connected?'Connected':c.status==='configured_not_working'?'Configured — not working':c.status==='configured_unverified'?'Configured — not verified yet':'Detected')+'</span>'+
+          '<span class="pill '+(connected?'pill-ok':c.lifecycle==='configuration_error'?'pill-err':'pill-mute')+'"><span class="d"></span>'+esc(c.lifecycleLabel||c.lifecycle||c.status||'Detected — not configured')+'</span>'+
           (c.manual?'<span class="chip">Manual setup</span>':'')+testChip+'</div>'+
         '<div class="cl-sub">'+esc(c.kind)+' · '+esc(liveEndpoint(c))+'</div>'+
         '<div class="cl-sub">'+(c.token?'Token '+esc(c.token):'No token yet')+' · '+esc(c.last)+'</div>'+
@@ -326,18 +324,18 @@
   function clientsPage(){
     if (!sync()) return '';
     var e = ext();
-    var connected = e.clients.filter(function(c){ return c.state === 'connected'; });
-    var detected = e.clients.filter(function(c){ return c.state !== 'connected'; });
+    var connected = e.clients.filter(function(c){ return c.lifecycle === 'connected'; });
+    var detected = e.clients.filter(function(c){ return c.lifecycle !== 'connected'; });
     var conn = connected.length
       ? connected.map(clientRow).join('')
-      : emptyBlock('plug','No clients connected yet','Detected apps appear below. Connect one to let it call this gateway.');
+      : emptyBlock('plug','No agents connected yet','Detected agents appear below. Configure one individually; Connected only after a successful real request.');
     var det = detected.length
       ? detected.map(clientRow).join('')
       : emptyBlock('check','Nothing detected on this machine','Open a supported app on the same machine and check again.');
     return pageHead('Client connections','Apps and tools that point at this gateway.',
         '<button class="btn btn-primary" data-act="add-client">'+icon('plus',16)+'Add client</button>')+
       '<div class="banner" style="background:var(--surface-2);border-color:var(--line);color:var(--muted)">'+icon('info',16)+
-        '<div>Detected means the app was seen on this machine but never completed a handshake. Connected means its last real request through this endpoint and model succeeded. Configured but failing on this build shows the last error; a request from an older build or previous gateway start is labelled historical, not current status — Refresh status clears only the display, history stays in Activity.</div></div>'+
+        '<div>Agents are auto-detected, not auto-connected. Detected — not configured means Hub has not registered, tokenised, or touched it. Each detected agent has its own Configure preview + confirmation. Connected — verified by successful real request only; registration, token, config, or discovery alone is never Connected.</div></div>'+
       '<div class="card" style="margin-bottom:18px">'+
         '<div class="card-head"><div><div class="card-title">Connected</div><div class="card-sub">'+connected.length+' client'+(connected.length===1?'':'s')+' with a token</div></div><span class="chip">Live data</span></div>'+
         conn+'</div>'+

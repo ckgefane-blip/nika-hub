@@ -41,7 +41,7 @@ await test('F-01 rc64: console token HttpOnly cookie, never renderer-visible', (
 
 await test('F-02/F-03: Claude Desktop Connect opens setupModal; token create warns & refreshes', () => {
   const live = read('public/base44/gateway-api-live.js');
-  assert.ok(live.includes('[data-act="client-setup"][data-id="\'+id+\'"]'), 'Connect opens setupModal');
+  assert.ok(live.includes('previewClientConfigure')&&live.includes('client-configure-confirm'), 'Configure opens preview + confirm');
   assert.ok(/revoke/i.test(live) && live.includes('confirmRotate'), 'rotation warning present');
   assert.ok(live.includes('showTokenOnce'), 'card token create shows persistent copyable modal');
   assert.ok(live.includes('location.reload'), 'card reload on close');
@@ -53,7 +53,7 @@ await test('F-04/F-05 rc64: truthful traffic_verified & historical unverified pr
   assert.ok(srv.includes("lr.status==='ok'||lr.status==='cached'"));
   const b44 = read('src/base44.js');
   assert.ok(b44.includes('const hasToken = !!(tokenAgg[c.id] && tokenAgg[c.id].n > 0);'));
-  assert.ok(b44.includes('(lr || auto.status === \'connected\' || (hasToken && manual))'));
+  assert.ok(b44.includes('ownerConfigured')&&b44.includes('trafficVerified'));
 });
 
 await test('F-06/F-07: /v1/messages pure Anthropic SSE & Anthropic error envelope', () => {

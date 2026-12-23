@@ -6,7 +6,7 @@ function live(){return window.__nikaLive||{};}
 function endpoint(){return live().rootEndpoint||location.origin;}
 var STEPS=[
  ['overview','1. Overview','Start here. Healthy, Limited (some providers rate-limited but Auto still has healthy routes), or Degraded (no healthy eligible route). Counts add up: healthy + rate limited + failed + not verified + not connected = connected providers.'],
- ['providers','2. Providers','Connect once: Connect provider, Get API key (official page), paste key in the Hub only, models roll out on the same page, Add. Manage shows data terms: internal material only goes to providers YOU approve there.'],
+ ['providers','2. Providers','Providers are auto-detected, not auto-connected. Use each provider\u2019s Connect control: Get API key (official page), paste key in the Hub only, verification runs, models roll out on the same page, Add. Configured is not Connected; Connected means credentials verified. Manage shows data terms: internal material only goes to providers YOU approve there.'],
  ['models','3. Models','Only models you Add/approve can answer. New discoveries wait for your approval. Include = prefer, Exclude = never in Auto, Default = normal.'],
  ['routing','4. Routing — how Auto chooses','Free first, then limited-time, then paid only if you enable it within your ceiling (default $0), then local. Inside a lane: quality, reliability, speed, headroom. Excluded/unapproved/rate-limited routes are skipped; failure moves to next eligible.'],
  ['clients','5. Client connections','Each app gets its own Hub token, never a provider key. Connected means a real request from that app succeeded; otherwise Configured — not working, with the last error.'],

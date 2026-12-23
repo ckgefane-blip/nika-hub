@@ -218,16 +218,16 @@
     var foot;
     if (st === 'unreachable' || st === 'failed') {
       foot = '<div class="pfoot-l"><span class="d" style="background:#c9503c"></span>'+esc(p.statusReason||'Failed')+'</div>'+
-        '<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
+        ((p.lifecycle&&p.lifecycle!=='connected'&&p.lifecycle!=='rate_limited')?'<button class="link-btn" data-act="open-connect" data-id="'+p.id+'">Connect '+icon('arrowUR',13)+'</button>':'')+'<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
     } else if (limited) {
       foot = '<div class="pfoot-l"><span class="d" style="background:#d79a2b"></span>'+esc(p.statusReason||'Rate limited')+'</div>'+
         '<button class="btn btn-xs" data-act="retry-provider" data-id="'+p.id+'">Retry</button>';
     } else if (st === 'not_verified') {
       foot = '<div class="pfoot-l"><span class="d" style="background:#9aa3a0"></span>Never checked</div>'+
-        '<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
+        ((p.lifecycle&&p.lifecycle!=='connected'&&p.lifecycle!=='rate_limited')?'<button class="link-btn" data-act="open-connect" data-id="'+p.id+'">Connect '+icon('arrowUR',13)+'</button>':'')+'<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
     } else {
       foot = '<div class="pfoot-l"><span class="d"></span>Last checked '+esc(p.checked)+'</div>'+
-        '<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
+        ((p.lifecycle&&p.lifecycle!=='connected'&&p.lifecycle!=='rate_limited')?'<button class="link-btn" data-act="open-connect" data-id="'+p.id+'">Connect '+icon('arrowUR',13)+'</button>':'')+'<button class="link-btn" data-act="manage" data-id="'+p.id+'">Manage '+icon('arrowUR',13)+'</button>';
     }
     return '<article class="pcard">'+
       '<div class="pcard-top">'+CTX.mark(p.id)+statusPill(st)+'</div>'+
@@ -264,7 +264,7 @@
       '</div>'+
       (ui.providerFilter === 'limited' ? '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><span class="chip">Filtered: rate limited</span><button class="link-btn" data-act="clear-provider-filter">Show all providers</button></div>' : '')+
       '<div class="pgrid">'+list.map(providerCard).join('')+'</div>'+
-      (!state.providers.length ? '<div class="card"><div class="empty"><div class="empty-ico">'+icon('plug',20)+'</div><div class="empty-t">No providers connected</div><div class="empty-d">Connect a provider to start. Your key is tested with the provider and stored vault-encrypted in the Hub only.</div><button class="btn btn-sm btn-primary" data-act="open-connect">'+icon('plus',14)+'Connect provider</button></div></div>' : '')+
+      (!state.providers.length ? '<div class="card"><div class="empty"><div class="empty-ico">'+icon('plug',20)+'</div><div class="empty-t">No providers connected yet</div><div class="empty-d">Providers are auto-detected, not auto-connected. Use a provider\u2019s own Connect control; your key is tested and stored vault-encrypted in the Hub only.</div><button class="btn btn-sm btn-primary" data-act="open-connect">'+icon('plus',14)+'Connect provider</button></div></div>' : '')+
       (list.length || !state.providers.length ? '' : '<div class="card"><div class="empty"><div class="empty-ico">'+icon('shield',20)+'</div><div class="empty-t">Nothing is rate limited</div><div class="empty-d">Every connected provider is answering normally.</div><button class="btn btn-sm" data-act="clear-provider-filter">Show all providers</button></div></div>')+
       '<p class="muted" style="font-size:11.5px;margin-top:16px">Live data from the Hub database. Unknown is shown where nothing has been measured.</p>';
   }

@@ -17,34 +17,37 @@ put('.cursor/mcp.json','{}');
 // 1) No approved model: model-endpoint configs untouched, detected
 let out=await AC.runAutoConfigure(db,base,{home,platform:'win32',verifyHealth:async()=>true,hasApprovedModel:false});
 const by=id=>out.clients.find(c=>c.id===id);
-ok('all 15 clients listed incl Antigravity',out.clients.length===15&&!!by('antigravity'));
-ok('claude-code detected, config untouched',by('claude-code').status==='detected'&&!read('.claude/settings.json').includes('ANTHROPIC_BASE_URL')&&read('.claude/settings.json').includes('opus'));
-ok('codex detected, config untouched',by('codex').status==='detected'&&read('.codex/config.toml').includes('openai')&&!read('.codex/config.toml').includes('nika-hub'));
-ok('antigravity Detected + any-provider choice incl Google option',by('antigravity').status==='detected'&&by('antigravity').provider_choice==='any'&&by('antigravity').recommended_providers.some(p=>p.id==='google'&&p.get_key_url==='https://aistudio.google.com/apikey')&&!by('antigravity').get_key_url&&by('antigravity').next_action==='get_api_key');
-ok('not-detected truthful',by('windsurf').status==='not_installed');
-ok('summary detected counted, none connected',out.summary.detected>=4&&out.summary.connected===0&&out.summary.total===15);
-ok('statusList always 15',AC.statusList(db,{home,platform:'win32'}).length===15);
+ok('all 15 clients listed incl Antigravity',out.clients.length===16&&!!by('antigravity'));
+ok('claude-code detected, config untouched',by('claude-code').status==='detected_not_configured'&&!read('.claude/settings.json').includes('ANTHROPIC_BASE_URL')&&read('.claude/settings.json').includes('opus'));
+ok('codex detected, config untouched',by('codex').status==='detected_not_configured'&&read('.codex/config.toml').includes('openai')&&!read('.codex/config.toml').includes('nika-hub'));
+ok('antigravity Detected + any-provider choice incl Google option',by('antigravity').status==='detected_not_configured'&&by('antigravity').provider_choice==='any'&&by('antigravity').recommended_providers.some(p=>p.id==='google'&&p.get_key_url==='https://aistudio.google.com/apikey')&&!by('antigravity').get_key_url&&by('antigravity').next_action==='configure');
+ok('not-detected truthful',by('windsurf').status==='not_detected');
+ok('summary detected counted, none connected',out.summary.detected>=4&&out.summary.connected===0&&out.summary.total===16);
+ok('statusList always 15',AC.statusList(db,{home,platform:'win32'}).length===16);
 // 2) Model ready + user explicitly opts in: connects
 db.prepare("INSERT OR REPLACE INTO settings VALUES('auto_configure_opt_in','1'),('auto_configure_clients','1')").run();
 out=await AC.runAutoConfigure(db,base,{home,platform:'win32',verifyHealth:async()=>true,hasApprovedModel:true});
-ok('claude connects after user opt-in + model ready',by('claude-code').status==='connected'&&read('.claude/settings.json').includes('ANTHROPIC_BASE_URL'));
+ok('legacy opt-in flags do not configure',by('claude-code').status==='detected_not_configured'&&!read('.claude/settings.json').includes('ANTHROPIC_BASE_URL'));
+{const def=AC.clientDefs(home,'win32').find(d=>d.id==='claude-code');const pv=AC.previewConfigure(db,def,base,{home,platform:'win32',hasApprovedModel:true});
+ const cfg=await AC.configureOne(db,def,base,{home,platform:'win32',hasApprovedModel:true,ownerConfirmed:true,previewId:pv.preview_id,verifyHealth:async()=>true});
+ ok('individual Configure preview+confirm configures only Claude',cfg.lifecycle==='configured_not_verified'&&read('.claude/settings.json').includes('ANTHROPIC_BASE_URL')&&!read('.codex/config.toml').includes('nika-hub'));}
 // 3) Model removed again: original restored automatically (rc16 hijack repair)
 out=await AC.runAutoConfigure(db,base,{home,platform:'win32',verifyHealth:async()=>true,hasApprovedModel:false});
-ok('hijack repaired: original restored',by('claude-code').status==='detected'&&!read('.claude/settings.json').includes('ANTHROPIC_BASE_URL')&&/restored/i.test(by('claude-code').detail));
+ok('model removed: no silent restore/configure',by('claude-code').status==='configured_not_verified'&&read('.claude/settings.json').includes('ANTHROPIC_BASE_URL'));
 // 4) Restore all / disconnect all
 out=await AC.runAutoConfigure(db,base,{home,platform:'win32',verifyHealth:async()=>true,hasApprovedModel:true});
-const ra=AC.restoreAll(db,{home,platform:'win32'});
-ok('restoreAll restores configs',ra.restored>=2&&read('.codex/config.toml').includes('openai'));
+const ra=AC.restoreAll(db,{home,platform:'win32',ownerConfirmed:true});
+ok('confirmed restoreAll restores configured configs',ra.restored>=1&&read('.codex/config.toml').includes('openai')&&!read('.claude/settings.json').includes('ANTHROPIC_BASE_URL'));
 ok('restoreAll revokes tokens',db.prepare("SELECT COUNT(*)c FROM client_tokens WHERE client_id='claude-code' AND revoked=0").get().c===0);
 out=await AC.runAutoConfigure(db,base,{home,platform:'win32',verifyHealth:async()=>true,hasApprovedModel:true});
 ok('opt-out respected after restore-all',by('claude-code').status==='disconnected');
 // UI/server wiring
-const html=fs.readFileSync('public/index.html','utf8'),srv=fs.readFileSync('src/server.js','utf8');
-ok('checklist on Command Center',html.includes('Start testing NIKA AI HUB')&&html.includes('Get API key + paste it here')&&html.includes('Detected apps are not Connected yet'));
-ok('keys explanation in UI',html.includes('does not create provider accounts')&&html.includes('never see provider keys'));
-ok('restore-all + disconnect-all buttons',html.includes('Restore all client configs')&&html.includes('Disconnect all'));
-ok('JAEL AI token generate+copy',html.includes('Generate / rotate JAEL AI API key')&&html.includes('Copy API key')&&html.includes('genClientToken'));
-ok('claude recovery instructions',html.includes('Claude Code not working?'));
+const html=['public/base44/app-features.js','public/base44/app-pages.js','public/base44/app-guide.js','public/base44/gateway-api-live.js'].map(f=>fs.readFileSync(f,'utf8')).join('\n'),srv=fs.readFileSync('src/server.js','utf8');
+ok('agents auto-detected not auto-connected UI',html.includes('auto-detected, not auto-connected')&&html.includes('Configure'));
+ok('provider connect explanation in UI',html.includes('auto-detected, not auto-connected'));
+ok('bulk configuration removed UI',html.includes('BULK_CONFIGURATION_REMOVED'));
+ok('token create explicit UI',html.includes('client-token'));
+ok('configure preview UI',html.includes('previewClientConfigure'));
 ok('server safety wiring',srv.includes('clientStateOpts()')&&srv.includes('/api/clients/restore-all'));
 // Get-free-key flow: every preset official link, majors exact console pages
 const {PRESETS,getKeyUrl,GET_KEY_URLS}=require('../src/catalog.js');
@@ -54,5 +57,5 @@ ok('google key console exact',GET_KEY_URLS.google==='https://aistudio.google.com
 ok('groq key console exact',GET_KEY_URLS.groq==='https://console.groq.com/keys');
 ok('openrouter key console exact',GET_KEY_URLS.openrouter==='https://openrouter.ai/settings/keys');
 ok('mistral key console exact',GET_KEY_URLS.mistral==='https://console.mistral.ai/api-keys/');
-ok('flow visible checklist+providers',html.includes('Get API key ↗')&&html.includes('goProviderKey')&&html.includes('Connect &amp; test'));
+ok('provider Connect control UI',html.includes('open-connect')&&html.includes('Connect'));
 console.log(`wave22: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

@@ -187,7 +187,6 @@
   function rtAgents(){
     if (!sync()) return '';
     var r = state.routing, on = r.features.agents;
-    var allOn = r.agents.every(function(a){ return a.on; });
     var rows = r.agents.map(function(a){
       var profs = [['local-first','Local-first'],['remote-first','Remote-first'],['custom','Custom']].map(function(p){
         return '<option value="'+p[0]+'"'+(a.profile===p[0]?' selected':'')+'>'+p[1]+'</option>';
@@ -202,9 +201,8 @@
         '<select class="select" data-act="rt-agent-paid" data-id="'+a.id+'" aria-label="Paid access for '+esc(a.name)+'">'+paid+'</select>'+
       '</div>';
     }).join('');
-    return rtCard('Per-agent settings','Each client gets its own profile and its own access to paid routes.',
-      '<span style="display:flex;align-items:center;gap:10px">'+rtOnPill(on)+
-      '<button class="btn btn-sm" data-act="rt-agents-all">'+(allOn?'Clear all':'Select all')+'</button></span>', rows);
+    return rtCard('Per-agent settings','Agents are auto-detected, not auto-connected. Configure each individually; each gets its own profile and paid-route access.',
+      rtOnPill(on), rows);
   }
 
   function rtPriority(){
@@ -460,12 +458,6 @@
         var a = agentById(id);
         if (!a) break;
         a.on = !a.on; saveState(); paint();
-        break;
-      }
-      case 'rt-agents-all': {
-        var allOn = r.agents.every(function(x){ return x.on; });
-        r.agents.forEach(function(x){ x.on = !allOn; });
-        saveState(); paint();
         break;
       }
       case 'rt-rule-toggle': {

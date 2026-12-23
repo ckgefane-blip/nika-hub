@@ -346,8 +346,28 @@ Section "Install"
   ; Belt and braces: user may have relaunched the Hub from the tray
   ; while sitting on the Welcome/Directory pages.
   Call CloseRunningHub
+  ; rc.70 lock fix: do not extract over a still-locked Hub exe and never
+  ; offer Ignore/mixed install. Rename-aside proves the exe is unlocked;
+  ; retry close+wait, then abort cleanly with data preserved.
+  StrCpy $3 0
+  unlock_loop:
+    IfFileExists "$INSTDIR\${EXENAME}" 0 unlock_done
+    Delete "$INSTDIR\${EXENAME}.nika-old"
+    ClearErrors
+    Rename "$INSTDIR\${EXENAME}" "$INSTDIR\${EXENAME}.nika-old"
+    IfErrors 0 unlock_done
+    Call CloseRunningHub
+    Sleep 1000
+    IntOp $3 $3 + 1
+    IntCmp $3 30 unlock_failed unlock_loop unlock_loop
+  unlock_failed:
+    Banner::destroy
+    MessageBox MB_OK|MB_ICONSTOP "NIKA Hub is still running and its program file is locked. Close NIKA Hub from the system tray, then run Setup again. Nothing was installed and your data is preserved."
+    Abort
+  unlock_done:
   SetOutPath "$INSTDIR"
   File /r "${UNPACKED}/*.*"
+  Delete "$INSTDIR\${EXENAME}.nika-old"
   ; rc.56: large payload files may ship split as .partNNN (build-cell
   ; mmap limit corrupts makensis on >~12MB inputs; rc.55 shipped zero-byte
   ; payload files and would not open). Reassemble + verify + clean parts.
