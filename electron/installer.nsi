@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.62"
+!define APPVERSION "1.0.0-rc.63"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 370432
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.62"
-VIFileVersion "1.0.0.62"
+VIProductVersion "1.0.0.63"
+VIFileVersion "1.0.0.63"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -53,12 +53,28 @@ VIAddVersionKey "ProductVersion" "${APPVERSION}"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
 
 !define MUI_ABORTWARNING
+; rc.63 /UPDATE mode (bell update, Antigravity-style): Setup window shows
+; only "Installing, please wait..." + progress bar, closes the Hub,
+; installs, relaunches the Hub, then closes itself. No welcome/directory/
+; finish pages, no language dialog. Normal double-click Setup unchanged.
+Var UpdateMode
+!include "FileFunc.nsh"
+Function SkipIfUpdate
+  ${If} $UpdateMode == 1
+    Abort
+  ${EndIf}
+FunctionEnd
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXENAME}"
 !define MUI_FINISHPAGE_RUN_TEXT "$(StartNow)"
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_HEADER_TEXT "Installing, please wait..."
+!define MUI_PAGE_HEADER_SUBTEXT "NIKA Hub is updating. Your data, keys and settings are preserved."
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -177,8 +193,21 @@ FunctionEnd
 !insertmacro CloseRunningHub "un."
 
 Function .onInit
-  !insertmacro MUI_LANGDLL_DISPLAY
-  Call CloseRunningHub
+  StrCpy $UpdateMode 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $UpdateMode 1
+    SetAutoClose true
+  ${EndIf}
+  ${If} $UpdateMode == 1
+    ; Window first (instfiles page), Hub closes inside the section with
+    ; progress visible — owner sees App close, Setup progress, reopen.
+  ${Else}
+    !insertmacro MUI_LANGDLL_DISPLAY
+    Call CloseRunningHub
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -270,6 +299,7 @@ Section "Install"
   ; Hub itself, or the App closes for the update and never reopens.
   ; Data lives outside $INSTDIR and is preserved across the upgrade.
   ${If} ${Silent}
+  ${OrIf} $UpdateMode == 1
     DetailPrint "Reopening NIKA Hub..."
     Exec '"$INSTDIR\${EXENAME}"'
   ${EndIf}

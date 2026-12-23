@@ -2425,19 +2425,22 @@ route('POST','/api/update/apply',async(req,res)=>{
   return err(res,502,'checksum_mismatch','Downloaded update failed SHA-256 verification. Nothing was installed.');}
  setProgress('installing',100,'Installing update '+chk.latest+' — the Hub will close and reopen…');
  const dir=path.join(DATA,'updates');fs.mkdirSync(dir,{recursive:true});
- const file=path.join(dir,'NIKA-AI-HUB-Setup-'+String(chk.latest).replace(/[^a-zA-Z0-9._-]/g,'')+'.exe');
+ const file=path.join(dir,'NIKA-Hub-Setup-'+String(chk.latest).replace(/[^a-zA-Z0-9._-]/g,'')+'.exe');
  fs.writeFileSync(file,buf);
  audit('owner','update.downloaded',chk.latest+' sha256 verified');
  if(process.platform!=='win32')
   return send(res,200,{ok:true,downloaded:true,launched:false,version:chk.latest,file,
    message:'Update '+chk.latest+' downloaded and SHA-256 verified. Automatic install launch is Windows-only; run the downloaded Setup to install over the current version — your data is preserved.'});
  try{const {spawn}=require('child_process');
-  // Launch Setup silently; the installer relaunches the Hub when done
-  // (silent mode skips the finish-page "Start now"). Belt and braces: a
+  // rc.63 update UX (owner request, Antigravity-style): bell Update ->
+  // Hub closes -> Setup window shows "Installing, please wait..." with a
+  // progress bar (/UPDATE mode: no welcome/directory/finish pages) ->
+  // installer relaunches the Hub and the Setup window closes itself.
+  // Belt and braces: a
   // reparented waiter (wscript, hidden, so taskkill of the Hub cannot
   // kill it) waits for Setup to exit and starts the Hub if it is not
   // already running. Data/keys/settings live outside the install dir.
-  const hubExe=path.join(path.dirname(process.execPath),'NIKA Hub.exe');
+  const hubExe=path.join(path.dirname(process.execPath),'NIKA AI HUB.exe');
   /* rc.47: NO .cmd / cmd.exe waiter. A batch file runs in a console
      window (Windows 11 may surface it as PowerShell/Terminal), which
      owners saw during update. wscript.exe is a GUI-subsystem host:
@@ -2449,10 +2452,10 @@ route('POST','/api/update/apply',async(req,res)=>{
   const q=p=>'"'+String(p).replace(/"/g,'""')+'"';
   fs.writeFileSync(vbs,
     'Set sh=CreateObject("WScript.Shell")\r\n'
-   +'sh.Run Chr(34)&'+q(file)+'&Chr(34)&" /S",0,True\r\n'
+   +'sh.Run Chr(34)&'+q(file)+'&Chr(34)&" /UPDATE",1,True\r\n'
    +'WScript.Sleep 3000\r\n'
    +'Set svc=GetObject("winmgmts:\\\\root\\cimv2")\r\n'
-   +'Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA Hub.exe\'")\r\n'
+   +'Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA AI HUB.exe\'")\r\n'
    +'If procs.Count=0 Then sh.Run Chr(34)&'+q(hubExe)+'&Chr(34),1,False\r\n');
   const child=spawn('wscript.exe',['//B','//Nologo',vbs],
    {detached:true,stdio:'ignore',windowsHide:true});child.unref();

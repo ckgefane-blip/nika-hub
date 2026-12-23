@@ -290,14 +290,18 @@
       if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
       acts.push('<button class="btn btn-xs" data-act="client-token" data-id="'+esc(c.id)+'">'+(c.token?'Revoke token':'Create token')+'</button>');
+      if(c.token)acts.push('<button class="btn btn-xs" data-act="client-token-rotate" data-id="'+esc(c.id)+'">Rotate token</button>');
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
       acts.push('<button class="btn btn-xs btn-danger" data-act="client-disconnect" data-id="'+esc(c.id)+'">Disconnect</button>');
     } else {
-      acts.push('<button class="btn btn-xs btn-primary" data-act="client-connect" data-id="'+esc(c.id)+'">Connect</button>');
+      acts.push(c.manual
+        ? '<button class="btn btn-xs btn-primary" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>'
+        : '<button class="btn btn-xs btn-primary" data-act="client-connect" data-id="'+esc(c.id)+'">Connect</button>');
       acts.push('<button class="btn btn-xs" data-act="client-test" data-id="'+esc(c.id)+'"'+(busy?' disabled':'')+'>'+(busy?'Testing…':'Test')+'</button>');
       if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
       acts.push('<button class="btn btn-xs" data-act="client-token" data-id="'+esc(c.id)+'">'+(c.token?'Revoke token':'Create token')+'</button>');
+      if(c.token)acts.push('<button class="btn btn-xs" data-act="client-token-rotate" data-id="'+esc(c.id)+'">Rotate token</button>');
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
     }
     var testChip = res === 'ok' ? '<span class="pill pill-ok" style="margin-left:6px"><span class="d"></span>Reachable</span>'
@@ -768,16 +772,8 @@
       copyText(liveEndpoint(cp));
       return true;
     }
-    if (a === 'client-token') {
-      var tk = clientById(id); if (!tk) return true;
-      if (tk.token) {
-        tk.token = ''; saveState(); closeModal(); paint();
-        toast('Token revoked', tk.name+' must be set up again', 'info');
-      } else {
-        toast('Token','Tokens are created by the Hub backend — use Create token','info');
-      }
-      return true;
-    }
+    /* client-token / client-token-rotate are owned by the live layer
+       (gateway-api-live.js) — no duplicate handler here (rc.63). */
     if (a === 'client-setup') { setupModal(id); return true; }
 
     /* ---- provider key help ---- */

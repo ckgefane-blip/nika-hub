@@ -360,6 +360,36 @@ window.NikaGateway = (function(){
     document.body.appendChild(d); setTimeout(function(){d.remove();},7000);
   }
   function done(msg){ notice(msg); setTimeout(function(){location.reload();},700); }
+  function liveClient(id){ return (live().clients||[]).filter(function(c){return c.id===id;})[0]||null; }
+  /* rc.63: token shown ONCE in a modal with Copy; closing refreshes the
+     card so masked token/status are accurate (was: notice only, card kept
+     saying "No token yet", repeated clicks silently rotated/revoked).
+     Plaintext lives only in this DOM input — never storage/logs. */
+  function showTokenOnce(id,token){
+    var c=liveClient(id), name=c?c.name:id;
+    var ov=document.createElement('div');
+    ov.style.cssText='position:fixed;inset:0;z-index:10000;background:rgba(10,18,28,.55);display:flex;align-items:center;justify-content:center';
+    ov.innerHTML='<div style="background:var(--surface,#fff);color:var(--ink,#111);border-radius:14px;padding:22px;max-width:520px;width:92%;box-shadow:0 18px 50px rgba(0,0,0,.35)">'+
+      '<div style="font-size:16px;font-weight:600;margin-bottom:6px">Hub token for '+name+'</div>'+
+      '<div style="font-size:13px;opacity:.75;margin-bottom:14px">Copy it now — shown once, masked after this window closes. Paste it as the API key in '+name+'.</div>'+
+      '<input readonly autocomplete="off" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:12px;padding:10px;border:1px solid var(--line,#ccc);border-radius:9px;background:var(--surface-2,#f4f6f8);color:inherit">'+
+      '<div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end">'+
+      '<button data-tok-copy class="btn">Copy token</button>'+
+      '<button data-tok-close class="btn btn-primary">Done</button></div></div>';
+    var inp=ov.querySelector('input'); inp.value=token;
+    document.body.appendChild(ov); inp.focus(); inp.select();
+    ov.querySelector('[data-tok-copy]').onclick=function(){
+      var ok=function(){notice('Token copied — paste it as the API key in '+name);};
+      if(navigator.clipboard&&navigator.clipboard.writeText)
+        navigator.clipboard.writeText(token).then(ok).catch(function(){inp.select();try{document.execCommand('copy');}catch(e){}ok();});
+      else{inp.select();try{document.execCommand('copy');}catch(e){}ok();}};
+    ov.querySelector('[data-tok-close]').onclick=function(){inp.value='';ov.remove();location.reload();};
+  }
+  function confirmRotate(id){
+    var c=liveClient(id);
+    if(!c||!c.token) return true;
+    return window.confirm('Rotate the token for '+c.name+'?\n\nThe current token stops working immediately. You must paste the new token into '+c.name+' or it will be rejected.');
+  }
   function fail(err){ notice((err&&err.message)||String(err),true); }
   function field(sel){ var el=document.querySelector(sel); return el?el.value:''; }
   function modelIdsByName(name){
@@ -557,7 +587,11 @@ window.NikaGateway = (function(){
 
     /* ---- clients ---- */
     if(act==='client-connect'){stop();
-      if(id==='claude-desktop'){location.hash='#/guide';notice('Claude Desktop manual setup steps are in the User guide');return;}
+      var lc=liveClient(id);
+      if(lc&&lc.manual){ /* manual clients: open the actual setup steps */
+        var sb=document.querySelector('[data-act="client-setup"][data-id="'+id+'"]');
+        if(sb){sb.click();return;}
+        notice('Open Setup steps for '+lc.name+' to configure it by hand',true);return;}
       G.connectClient({clientId:id})
         .then(function(r){done(r.client.state==='connected'
           ?'Connected — verified by the Hub'
@@ -566,6 +600,7 @@ window.NikaGateway = (function(){
     if(act==='client-disconnect'){stop();G.disconnectClient({clientId:id})
       .then(function(){done('Disconnected — original restored');}).catch(fail);return;}
     if(act==='client-token-create'){stop();
+      if(!confirmRotate(id))return;
       G.createClientToken({clientId:id}).then(function(r){
         var el=document.getElementById('setupToken');
         if(el){el.value=r.token;el.focus();el.select();}
@@ -581,14 +616,21 @@ window.NikaGateway = (function(){
           tokEl.focus();tokEl.select();try{document.execCommand('copy');}catch(e){}copied();});
       else{tokEl.focus();tokEl.select();try{document.execCommand('copy');}catch(e){}copied();}
       return;}
+    if(act==='client-token-rotate'){stop();
+      if(!confirmRotate(id))return;
+      G.createClientToken({clientId:id})
+        .then(function(r){showTokenOnce(id,r.token);}).catch(fail);return;}
     if(act==='client-token'){stop();
       var hasToken=t.textContent.indexOf('Revoke')>-1;
-      (hasToken?G.revokeClientToken({clientId:id})
-        :G.createClientToken({clientId:id}).then(function(r){
-          if(navigator.clipboard&&navigator.clipboard.writeText)
-            navigator.clipboard.writeText(r.token).catch(function(){});
-          notice('Token created and copied (shown once): '+r.token);}))
-        .then(function(){if(hasToken)done('Token revoked');}).catch(fail);return;}
+      if(hasToken){
+        if(!window.confirm('Revoke this token? The client will be rejected until a new token is created and pasted in.'))return;
+        G.revokeClientToken({clientId:id})
+          .then(function(){done('Token revoked');}).catch(fail);
+      }else{
+        G.createClientToken({clientId:id})
+          .then(function(r){showTokenOnce(id,r.token);}).catch(fail);
+      }
+      return;}
     if(act==='client-create'){stop();
       var clName=field('#clName');
       var kindEl=document.querySelector('[data-act="client-field"][data-key="kind"]');
