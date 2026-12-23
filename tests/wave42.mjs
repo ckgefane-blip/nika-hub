@@ -1,0 +1,35 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('page12 reference sections',['Circuit status','Automatic protection and recovery per endpoint.','How circuits work','Active incident','Endpoint health (last 30 minutes)','Error class distribution','SLO evidence','Reliability tests','Fault-injection test','Conformance test','Soak test','Circuit timeline','View full history','Live failover queue','Force probe','Force open','Acknowledge','Last 6 hours'].every(s=>html.includes(s)));
+ok('page12 no illustrative banner',!html.includes('ILLUSTRATIVE DESIGN'));
+const dir='/tmp/nika-wave42-data';fs.rmSync(dir,{recursive:true,force:true});
+const port=18448,base='http://127.0.0.1:'+port;
+const srv=spawn('node',['src/server.js'],{env:{...process.env,NIKA_DATA:dir,PORT:String(port)},stdio:'ignore'});
+const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return{r,j:await r.json()}};
+try{for(let i=0;i<60;i++){try{const r=await fetch(base+'/api/reliability');if(r.ok)break}catch(e){}await new Promise(r=>setTimeout(r,250))}
+ let d=await fetch(base+'/api/reliability?hours=6').then(r=>r.json());
+ ok('reliability payload shape',Array.isArray(d.endpoints)&&d.hours===6&&'incident' in d&&Array.isArray(d.timeline)&&d.queue&&d.tests&&d.circuit_threshold>=1);
+ const fo=await post('/api/reliability/circuits/google/force-open',{minutes:15});
+ ok('force-open opens circuit',fo.r.ok&&fo.j.circuit==='open'&&!!fo.j.opened_until);
+ d=await fetch(base+'/api/reliability').then(r=>r.json());
+ const g=d.endpoints.find(e=>e.provider==='google');
+ ok('incident from open circuit',!!d.incident&&d.incident.provider==='google'&&g.circuit.state==='open'&&g.circuit.cooldown_remaining_ms>0);
+ const ack=await post('/api/reliability/incidents/google/acknowledge');
+ ok('acknowledge persisted',ack.r.ok&&!!ack.j.acknowledged_at);
+ const bench=await post('/api/reliability/circuits/groq/bench',{benched:true});
+ d=await fetch(base+'/api/reliability').then(r=>r.json());
+ ok('bench state visible',bench.j.benched===true&&d.endpoints.find(e=>e.provider==='groq')?.circuit.state==='benched');
+ const un=await post('/api/reliability/circuits/groq/bench',{benched:false});
+ d=await fetch(base+'/api/reliability').then(r=>r.json());
+ ok('unbench restores',un.j.benched===false&&d.endpoints.find(e=>e.provider==='groq')?.circuit.state!=='benched');
+ const reset=await post('/api/reliability/circuits/google/reset');
+ d=await fetch(base+'/api/reliability').then(r=>r.json());
+ ok('reset closes + incident clears',reset.r.ok&&!d.incident);
+ const bad=await post('/api/reliability/tests/nope/run');
+ ok('unknown test kind 404',bad.r.status===404);
+ const probe=await post('/api/reliability/circuits/google/probe');
+ ok('probe honest with no models',probe.r.ok&&probe.j.models===0&&/No approved models/.test(probe.j.note));
+}catch(e){ok('wave42 flow '+e.message,false)}finally{srv.kill('SIGKILL')}
+console.log(`wave42: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

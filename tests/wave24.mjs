@@ -1,0 +1,11 @@
+import fs from 'node:fs';let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8'),pkg=JSON.parse(fs.readFileSync('package.json','utf8')),srv=fs.readFileSync('src/server.js','utf8'),nsi=fs.readFileSync('electron/installer.nsi','utf8');
+ok('version rc.26 pkg+server+nsi',pkg.version==='1.0.0-rc.37'&&srv.includes('1.0.0-rc.37')&&nsi.includes('1.0.0-rc.37'));
+ok('corrected shell breadcrumb+status strip+owner',html.includes('id="crumbgroup"')&&html.includes('class="statusstrip"')&&html.includes('>Awore<')&&html.includes('PRIVATE AI GATEWAY'));
+ok('grouped sidebar 16 pages',html.includes("['COMMAND',['Command Center','Live Traffic','Insights','Playground']]")&&html.includes("'Capacity & Quota'")&&html.includes("'Settings & System'"));
+ok('light default + dark system',html.includes("var t='light'")&&html.includes(':root[data-theme="dark"]'));
+ok('no illustrative banner/values in UI',!/ILLUSTRATIVE DESIGN|Illustrative data/.test(html));
+ok('Detected flow preserved',html.includes('Detected apps are not Connected yet')&&html.includes('Choose a provider'));
+ok('render serialized no stale page',html.includes('_renderChain')&&html.includes('await render()'));
+ok('modalities reachable',html.includes("go('Modalities')"));
+console.log(`wave24: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

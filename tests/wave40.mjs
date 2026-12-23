@@ -1,0 +1,33 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('page10 reference sections',['Paid endpoints ineligible','Client budgets','Tokens & access','Approval settings','Alert threshold','Change paid ceiling','Confirm new ceiling','Per-request cap','Per-profile limit','Free-share','Issue token'].every(s=>html.includes(s)));
+ok('page10 JAEL native',html.includes('Native #1')&&html.includes('JAEL AI first'));
+const dir='/tmp/nika-wave40-data';fs.rmSync(dir,{recursive:true,force:true});
+const port=18444,base='http://127.0.0.1:'+port;
+const srv=spawn('node',['src/server.js'],{env:{...process.env,NIKA_DATA:dir,PORT:String(port)},stdio:'ignore'});
+const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return{r,j:await r.json()}};
+try{for(let i=0;i<60;i++){try{const r=await fetch(base+'/api/access');if(r.ok)break}catch(e){}await new Promise(r=>setTimeout(r,250))}
+ let d=await fetch(base+'/api/access').then(r=>r.json());
+ ok('access JAEL first + ceiling 0',d.clients[0].id==='jael-ai'&&d.paid_ceiling_usd===0&&Array.isArray(d.clients[0].scopes));
+ ok('access token masked + status',d.tokens.length>=1&&d.tokens[0].masked.startsWith('nik_')&&d.tokens[0].status==='Active'&&!JSON.stringify(d).includes('token_hash'));
+ const edit=await post('/api/access/clients/jael-ai',{monthly_budget_usd:5,per_request_cap_usd:0.5,per_profile_limit_usd:2,token_budget:1000,scopes:['free','local']});
+ ok('access client budget edit',edit.r.ok&&edit.j.access.clients[0].monthly_budget_usd===5&&edit.j.access.clients[0].per_request_cap_usd===0.5);
+ const issued=await post('/api/access/tokens',{client_id:'jael-ai',label:'JAEL test token',scopes:['inference','models']});
+ ok('access issue token once',issued.r.status===201&&issued.j.token.startsWith('nika_'));
+ d=await fetch(base+'/api/access').then(r=>r.json());
+ const tok=d.tokens.find(t=>t.label==='JAEL test token');
+ ok('access issued token listed masked suffix',!!tok&&tok.masked.endsWith(issued.j.token.slice(-4)));
+ const rot=await post('/api/access/tokens/'+tok.id+'/rotate');
+ ok('access rotate one token',rot.r.ok&&rot.j.token.startsWith('nika_')&&rot.j.token!==issued.j.token);
+ d=await fetch(base+'/api/access').then(r=>r.json());
+ ok('access old token revoked',d.tokens.find(t=>t.id===tok.id).status==='Revoked');
+ const active=d.tokens.find(t=>t.label==='JAEL test token'&&t.status==='Active');
+ const rev=await post('/api/access/tokens/'+active.id+'/revoke');
+ ok('access revoke one token',rev.r.ok&&rev.j.revoked===1);
+ const ceil=await post('/api/settings',{paid_ceiling_usd:'5'});
+ d=await fetch(base+'/api/access').then(r=>r.json());
+ ok('access ceiling adjustable',ceil.r.ok&&d.paid_ceiling_usd===5);
+}catch(e){ok('wave40 flow '+e.message,false)}finally{srv.kill('SIGKILL')}
+console.log(`wave40: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

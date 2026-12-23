@@ -1,0 +1,22 @@
+import fs from 'node:fs';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
+const nsi=fs.readFileSync('electron/installer.nsi','utf8');
+// rc.11 card inset law is the LAST card padding rule (wins cascade)
+const law=html.indexOf('rc.11 card inset law');
+ok('card inset law present',law>0);
+ok('law after preset padding:0 override',law>html.indexOf('.preset{padding:0'));
+const tail=html.slice(law);
+ok('.card padding 24px',/\.card\{padding:24px\}/.test(tail));
+ok('.card.preset padding 24px all sides',/\.card\.preset\{padding:24px;/.test(tail));
+ok('preset height auto (grid stretch equal rows)',/\.card\.preset\{[^}]*height:auto/.test(tail));
+ok('preset flex column gap',/\.card\.preset\{[^}]*display:flex;flex-direction:column;gap:14px/.test(tail));
+ok('phead wrap aligned',/\.preset \.phead\{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap/.test(tail));
+ok('preset inputs full inner width no margin',/\.preset input,\.preset select\{width:100%;margin:0\}/.test(tail));
+ok('button row pinned bottom',/\.preset \.row\{margin-top:auto;width:100%\}/.test(tail));
+ok('tile/decision/empty padded 24',/\.tile,\.decision,\.empty\{padding:24px\}/.test(tail));
+ok('cards grid stretch equal heights',html.includes('align-items:stretch'));
+ok('version pkg rc + installer APPVERSION present',/^1\.0\.0-rc\.\d+$/.test(pkg.version)&&/APPVERSION "1\.0\.0-rc\.\d+"/.test(nsi));
+console.log(`wave16: ${pass} pass, ${fail} fail`);
+process.exit(fail?1:0);

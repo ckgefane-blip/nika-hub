@@ -1,0 +1,32 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('page13 reference sections',['Backup schedule','Automatically create encrypted backups','Restore from backup','Backup contents','canonical tables','Encrypted vault (keys and secrets, separately)','Hash manifest','Backup history','Create backup','Gateway &amp; network','Retention &amp; storage','Diagnostics','Generate diagnostic bundle','Secret scrubbing','Verify hash','Restore is disabled until the backup hash is verified','Backups & restore','Discovery automation','Local runtime','Danger zone · Retry model setup','General · Appearance'].every(s=>html.includes(s)));
+ok('page13 theme language profile',html.includes('id="themesel"')&&html.includes('id="langsel2"')&&html.includes('Edit profile'));
+ok('page13 no illustrative banner',!html.includes('ILLUSTRATIVE DESIGN'));
+const dir='/tmp/nika-wave43-data';fs.rmSync(dir,{recursive:true,force:true});
+const port=18449,base='http://127.0.0.1:'+port;
+const srv=spawn('node',['src/server.js'],{env:{...process.env,NIKA_DATA:dir,PORT:String(port)},stdio:'ignore'});
+const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return{r,j:await r.json()}};
+try{for(let i=0;i<60;i++){try{const r=await fetch(base+'/api/backup/list');if(r.ok)break}catch(e){}await new Promise(r=>setTimeout(r,250))}
+ let d=await fetch(base+'/api/backup/list').then(r=>r.json());
+ ok('backup list shape',Array.isArray(d.backups)&&d.tables>=24&&d.db_bytes>0);
+ const bk=await post('/api/backup',{passphrase:'test-pass-123'});
+ ok('backup created',bk.r.ok&&bk.j.file?.endsWith('.enc'));
+ d=await fetch(base+'/api/backup/list').then(r=>r.json());
+ ok('history manual unverified',d.backups[0]?.type==='Manual'&&d.backups[0]?.verified===false);
+ const bad=await post('/api/backup/verify',{file:bk.j.file,passphrase:'wrong'});
+ ok('wrong passphrase refused',bad.j.verified===false);
+ const good=await post('/api/backup/verify',{file:bk.j.file,passphrase:'test-pass-123'});
+ d=await fetch(base+'/api/backup/list').then(r=>r.json());
+ ok('verify persisted',good.j.verified===true&&d.backups[0]?.verified===true&&!!d.backups[0]?.verified_at);
+ await post('/api/settings',{backup_schedule:'daily',backup_time:'02:00',metadata_retention_days:'30',backup_retention_days:'30',owner_avatar:'data:image/png;base64,AAAA'});
+ const st=await fetch(base+'/api/settings').then(r=>r.json());
+ ok('settings persisted avatar excluded',st.settings.backup_schedule==='daily'&&!('owner_avatar' in st.settings));
+ const diag=await fetch(base+'/api/diagnostics/bundle').then(r=>r.json());
+ ok('diagnostics scrubbed',diag.secret_scrubbing==='enabled'&&!JSON.stringify(diag).includes('owner_avatar')&&diag.table_counts&&diag.system.node);
+ const ov=await fetch(base+'/api/overview').then(r=>r.json());
+ ok('overview update_feed honest',ov.update_feed===false);
+}catch(e){ok('wave43 flow '+e.message,false)}finally{srv.kill('SIGKILL')}
+console.log(`wave43: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

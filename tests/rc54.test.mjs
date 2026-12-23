@@ -1,0 +1,26 @@
+import assert from 'node:assert'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url); const ROOT=path.join(path.dirname(new URL(import.meta.url).pathname),'..');
+const HUB2=require(path.join(ROOT,'src/hub2.js')); const {openDb}=require(path.join(ROOT,'src/db.js'));
+const B44=require(path.join(ROOT,'src/base44.js'));
+let pass=0,fail=0; const test=(n,f)=>{try{f();pass++;console.log('PASS '+n)}catch(e){fail++;console.log('FAIL '+n+' :: '+e.message)}};
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'nika54-')); const db=openDb(path.join(tmp,'t.db'));
+HUB2.ensureSchema(db); const now=new Date().toISOString();
+const prov=(id,enabled=1)=>db.prepare('INSERT INTO providers VALUES(?,?,?,?,?,0,?)').run(id,id,'https://example.com/v1','openai-compat',enabled,now);
+const key=(pid,ok)=>db.prepare("INSERT INTO provider_keys(id,provider_id,label,secret_enc,enabled,created_at,last_test_at,last_test_ok) VALUES(?,?, 'main','x',1,?,?,?)").run(pid+'k',pid,now,ok?now:null,ok?1:null);
+const model=(pid)=>db.prepare(`INSERT INTO models(id,provider_id,upstream_id,display_name,capacity_class,context_limit,capabilities,approved,enabled,price_in,price_out,source,modality,created_at) VALUES(?,?, 'm1','m1','free',128000,'{}',1,1,0,0,'test','chat',?)`).run(pid+'/m1',pid,now);
+for(const id of ['h1','h2','h3','google','nvidia','cloudflare']){prov(id);model(id);}
+prov('disabled1',0); model('disabled1');
+for(const id of ['h1','h2','h3','google','nvidia','disabled1'])key(id,true);
+key('cloudflare',false);
+for(const id of ['h1','h2','h3','google','nvidia'])HUB2.approveTerms(db,id,true,'owner');
+for(const id of ['google','nvidia'])db.prepare("INSERT INTO requests(id,status,provider,upstream_model,error,created_at) VALUES(?,?,?,?,?,?)").run('429'+id,'error',id,'m1','429 rate limit',now);
+const set=k=>({paid_ceiling_usd:'0',brain_enabled:db.prepare("SELECT v FROM settings WHERE k='brain_enabled'").get()?.v})[k];
+const L=B44.liveData(db,8317,set);
+test('counts reconcile 3+2+1+1=7',()=>{const c=L.providerCounts;assert.equal(c.configured,7);assert.equal(c.connected,3);assert.equal(c.limited,2);assert.equal(c.notVerified,1);assert.equal(c.other,1);assert.match(L.healthSub,/7 of 7 connected · 3 healthy · 2 rate limited · 1 not verified · 1 not connected/);});
+test('Limited not Degraded',()=>{assert.equal(L.healthyEligible,true);assert.equal(L.health,'limited');});
+test('Degraded no healthy eligible',()=>{db.prepare("UPDATE hub_provider_terms SET approved_internal=0").run();assert.equal(B44.liveData(db,8317,set).health,'degraded');for(const id of ['h1','h2','h3','google','nvidia'])HUB2.approveTerms(db,id,true,'owner');});
+test('Brain optional off default toggle persists',()=>{assert.equal(HUB2.brainEnabled(db),false);HUB2.brainSetEnabled(db,true);assert.equal(HUB2.brainEnabled(db),true);HUB2.brainSetEnabled(db,false);assert.equal(HUB2.brainEnabled(db),false);});
+test('guide tutorial Claude Auto About own page',()=>{const g=fs.readFileSync(path.join(ROOT,'public/base44/app-guide.js'),'utf8');for(const s of ['User guide','Start tutorial','Claude Desktop','Configure third-party inference','How NIKA Hub Auto selects','live queue','aboutPage'])assert.ok(g.includes(s),s);const app=fs.readFileSync(path.join(ROOT,'public/base44/app.js'),'utf8');assert.ok(app.includes("page:'guide'"));assert.ok(app.includes("page:'about'"));const feat=fs.readFileSync(path.join(ROOT,'public/base44/app-features.js'),'utf8');assert.ok(!feat.includes('<div class="card-title">About</div>'));});
+test('settings allowlist all fields',()=>{const srv=fs.readFileSync(path.join(ROOT,'src/server.js'),'utf8');for(const k of ['gateway_name','default_provider','default_model','request_timeout_s','log_level','activity_retention','auto_retry','stream_responses','require_local_key','task_rules','chain_disabled','brain_enabled'])assert.ok(srv.includes("'"+k+"'"),k);});
+console.log(`\n${pass} PASS, ${fail} FAIL`); process.exit(fail?1:0);

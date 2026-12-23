@@ -1,0 +1,742 @@
+'use strict';
+/* NIKA AI HUB rc.49 — Routing 2.0 + Brain stages 1-3 integration layer.
+ * Wraps the pure cores (src/router2.js, src/brain.mjs) with persistence:
+ * hub_* tables, quota buckets + leases, provider data-terms approval,
+ * shadow-mode disagreement log, Brain supervision (10s cycle), voice and
+ * the notification store. Server.js owns HTTP/inference; this module owns
+ * ordering, reservation, failover state and Brain wiring. No secrets here.
+ */
+const crypto = require('crypto');
+const R2 = require('./router2');
+const GW = require('./gateway');
+let Brain = null;
+try { Brain = require('./brain.mjs'); } catch (e) { Brain = null; }
+
+const uid = () => crypto.randomUUID();
+const iso = (ms) => new Date(ms == null ? Date.now() : ms).toISOString();
+
+/* ---------------- schema ---------------- */
+function ensureSchema(db) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS hub_provider_terms(provider_id TEXT PRIMARY KEY,
+  terms_class TEXT NOT NULL DEFAULT 'unknown', approved_internal INTEGER NOT NULL DEFAULT 0,
+  approved_at TEXT, approved_by TEXT, notes TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS hub_quota_buckets(id TEXT PRIMARY KEY, provider_id TEXT,
+  model_id TEXT, pool_id TEXT, kind TEXT NOT NULL, label TEXT, limit_v REAL,
+  used REAL NOT NULL DEFAULT 0, reserved REAL NOT NULL DEFAULT 0,
+  window TEXT, reset_at TEXT, source TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS hub_leases(id TEXT PRIMARY KEY, bucket_id TEXT,
+  request_id TEXT, route_id TEXT, amount REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active', outcome TEXT,
+  created_at TEXT, expires_at TEXT, settled_at TEXT);
+CREATE TABLE IF NOT EXISTS hub_route_state(route_id TEXT PRIMARY KEY, provider_id TEXT,
+  model_id TEXT, health TEXT DEFAULT 'unknown', ttft_ms REAL, latency_ms REAL,
+  ok_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0,
+  cooled_until INTEGER, exhausted INTEGER NOT NULL DEFAULT 0,
+  dead INTEGER NOT NULL DEFAULT 0, suspect INTEGER NOT NULL DEFAULT 0,
+  context_cap INTEGER, last_empty_at INTEGER, last_checked_at TEXT,
+  last_error TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS hub_shadow_log(id TEXT PRIMARY KEY, request_id TEXT,
+  legacy_top TEXT, new_top TEXT, agree INTEGER, detail TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS hub_router_events(id TEXT PRIMARY KEY, request_id TEXT,
+  kind TEXT, detail TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS hub_brain_state(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS hub_brain_voice(id TEXT PRIMARY KEY, level TEXT,
+  what TEXT, why TEXT, did TEXT, needs TEXT, at TEXT, read INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS hub_notifications(id TEXT PRIMARY KEY, kind TEXT,
+  title TEXT, desc TEXT, model_id TEXT, provider_id TEXT, page TEXT,
+  read INTEGER NOT NULL DEFAULT 0, dismissed INTEGER NOT NULL DEFAULT 0,
+  dedupe_key TEXT UNIQUE, at TEXT, read_at TEXT);
+CREATE TABLE IF NOT EXISTS hub_speed_samples(id TEXT PRIMARY KEY, model_id TEXT,
+  provider_id TEXT, ttft_ms REAL, latency_ms REAL, source TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS hub_leases_status ON hub_leases(status);
+CREATE INDEX IF NOT EXISTS hub_buckets_provider ON hub_quota_buckets(provider_id);
+CREATE INDEX IF NOT EXISTS hub_notif_read ON hub_notifications(read,dismissed);
+`);
+  // Restart recovery (T17): leases from a previous process are stale.
+  // Release their reservations; never double-count quota after a restart.
+  const stale = db.prepare("SELECT * FROM hub_leases WHERE status='active'").all();
+  for (const l of stale) {
+    db.prepare('UPDATE hub_quota_buckets SET reserved=MAX(0,reserved-?) WHERE id=?')
+      .run(l.amount, l.bucket_id);
+    db.prepare("UPDATE hub_leases SET status='expired',outcome='restart_recovery',settled_at=? WHERE id=?")
+      .run(iso(), l.id);
+  }
+  // Settings defaults (INSERT OR IGNORE: owner edits survive upgrades).
+  const ins = db.prepare('INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)');
+  ins.run('router_mode', process.env.NIKA_ROUTER || 'new'); // legacy|shadow|new
+  ins.run('brain_paused', '0'); ins.run('brain_enabled', '0');
+  seedTerms(db);
+  syncBuckets(db);
+  return { staleLeasesReleased: stale.length };
+}
+
+/* Provider data-terms: internal material only to owner-approved providers.
+ * Existing providers start UNAPPROVED (terms_class 'unknown') unless the
+ * owner already marked terms_reviewed — that recorded owner action counts,
+ * nothing is invented. Unapproved = public material only. */
+function seedTerms(db) {
+  const provs = db.prepare('SELECT id,terms_reviewed FROM providers').all();
+  const ins = db.prepare(`INSERT OR IGNORE INTO hub_provider_terms
+    (provider_id,terms_class,approved_internal,approved_at,approved_by,notes,updated_at)
+    VALUES(?,?,?,?,?,?,?)`);
+  for (const p of provs) {
+    // rc.52: terms_reviewed was hard-coded true by the old connect UI.
+    // It was never an owner approval for internal material — seed Unknown.
+    ins.run(p.id, 'unknown', 0, null, null,
+      'Data terms not approved by owner — public material only until approved in Manage', iso());
+  }
+  // Invalidate approvals auto-carried in rc.49-rc.51 (not owner clicks).
+  try { db.prepare(`UPDATE hub_provider_terms SET terms_class='unknown',
+    approved_internal=0, approved_at=NULL, approved_by=NULL,
+    notes='Previous approved label was auto-carried from the old connect flag, not an owner approval — removed in rc.52. Public material only until you approve in Manage.',
+    updated_at=? WHERE notes='Carried from existing terms_reviewed flag'`).run(iso());
+    db.prepare('UPDATE providers SET terms_reviewed=0').run();
+  } catch {}
+}
+function termsOf(db, providerId) {
+  let row = db.prepare('SELECT * FROM hub_provider_terms WHERE provider_id=?').get(providerId);
+  if (!row) { seedTerms(db); row = db.prepare('SELECT * FROM hub_provider_terms WHERE provider_id=?').get(providerId); }
+  return row || { provider_id: providerId, terms_class: 'unknown', approved_internal: 0 };
+}
+function approveTerms(db, providerId, approved, by) {
+  db.prepare(`INSERT INTO hub_provider_terms(provider_id,terms_class,approved_internal,approved_at,approved_by,notes,updated_at)
+    VALUES(?,?,?,?,?,?,?) ON CONFLICT(provider_id) DO UPDATE SET
+    terms_class=excluded.terms_class,approved_internal=excluded.approved_internal,
+    approved_at=excluded.approved_at,approved_by=excluded.approved_by,
+    notes=excluded.notes,updated_at=excluded.updated_at`)
+    .run(providerId, approved ? 'approved' : 'unknown', approved ? 1 : 0,
+      approved ? iso() : null, approved ? (by || 'owner') : null,
+      approved ? 'Owner approved this provider for internal material'
+               : 'Approval withdrawn — public material only', iso());
+  try { db.prepare('UPDATE providers SET terms_reviewed=? WHERE id=?').run(approved?1:0, providerId); } catch {}
+  return termsOf(db, providerId);
+}
+function termsList(db) {
+  seedTerms(db);
+  return db.prepare(`SELECT t.*,p.name,p.enabled FROM hub_provider_terms t
+    LEFT JOIN providers p ON p.id=t.provider_id ORDER BY p.name,t.provider_id`).all()
+    .map(r => ({ provider_id: r.provider_id, name: r.name || r.provider_id,
+      enabled: !!r.enabled, terms_class: r.terms_class,
+      approved_internal: !!r.approved_internal, approved_at: r.approved_at,
+      approved_by: r.approved_by, notes: r.notes,
+      allowed_classes: r.approved_internal ? ['public', 'internal'] : ['public'] }));
+}
+
+/* ---------------- quota buckets ----------------
+ * Kinds carry their own plain label so a per-minute limit is never shown
+ * as a daily one (and vice versa). Unknown limit stays NULL = Unknown. */
+const BUCKET_LABELS = {
+  requests_per_minute: 'requests per minute',
+  tokens_per_minute: 'tokens per minute',
+  requests_per_day: 'requests per day',
+  tokens_per_day: 'tokens per day',
+  neurons_per_day: 'neurons per day',
+  requests: 'requests (pool)',
+  tokens: 'tokens (pool)',
+  cost_micro: 'cost (micro-USD)',
+};
+const bucketLabel = (kind) => BUCKET_LABELS[kind] || kind;
+
+function upsertBucket(db, b) {
+  const id = b.id || [b.provider_id || '', b.model_id || '', b.kind].join('|');
+  const ex = db.prepare('SELECT * FROM hub_quota_buckets WHERE id=?').get(id);
+  if (ex) {
+    db.prepare(`UPDATE hub_quota_buckets SET limit_v=?,window=?,reset_at=COALESCE(?,reset_at),
+      source=?,label=?,updated_at=? WHERE id=?`)
+      .run(b.limit_v === undefined ? ex.limit_v : b.limit_v, b.window || ex.window,
+        b.reset_at || null, b.source || ex.source, bucketLabel(b.kind), iso(), id);
+  } else {
+    db.prepare(`INSERT INTO hub_quota_buckets(id,provider_id,model_id,pool_id,kind,label,
+      limit_v,used,reserved,window,reset_at,source,updated_at) VALUES(?,?,?,?,?,?,?,0,0,?,?,?,?)`)
+      .run(id, b.provider_id || null, b.model_id || null, b.pool_id || null, b.kind,
+        bucketLabel(b.kind), b.limit_v === undefined ? null : b.limit_v,
+        b.window || null, b.reset_at || null, b.source || null, iso());
+  }
+  return id;
+}
+/* Sync buckets from capacity pools + catalog-stated per-minute limits.
+ * Only numbers already recorded in the Hub are used; nothing invented. */
+function syncBuckets(db) {
+  try {
+    for (const p of db.prepare('SELECT * FROM capacity_pools').all()) {
+      if (p.quota_tokens !== null && p.quota_tokens !== undefined)
+        upsertBucket(db, { id: 'pool|' + p.id + '|tokens', provider_id: p.provider_id,
+          model_id: p.model_id, pool_id: p.id, kind: 'tokens',
+          limit_v: null, window: 'pool', reset_at: p.reset_at, source: 'capacity_pool' });
+      if (p.quota_requests !== null && p.quota_requests !== undefined)
+        upsertBucket(db, { id: 'pool|' + p.id + '|requests', provider_id: p.provider_id,
+          model_id: p.model_id, pool_id: p.id, kind: 'requests',
+          limit_v: null, window: 'pool', reset_at: p.reset_at, source: 'capacity_pool' });
+      if (p.provider_id === 'cloudflare')
+        upsertBucket(db, { provider_id: 'cloudflare', model_id: p.model_id,
+          pool_id: p.id, kind: 'neurons_per_day', limit_v: null,
+          window: 'day', reset_at: p.reset_at, source: 'cloudflare_neurons_unknown_limit' });
+    }
+    // Catalog-stated per-minute limits (evidence text already in the Hub).
+    for (const pr of db.prepare('SELECT id,quota_info FROM catalog_presets').all()) {
+      const q = String(pr.quota_info || '');
+      const rpm = q.match(/([\d,]+)\s*(?:requests?|req)\s*(?:\/|per\s*)min/i)
+        || q.match(/\bRPM\s*([\d,]+)/i);
+      if (rpm) upsertBucket(db, { provider_id: pr.id, kind: 'requests_per_minute',
+        limit_v: Number(rpm[1].replace(/,/g, '')), window: 'minute',
+        source: 'catalog_quota_info' });
+      const tpm = q.match(/([\d,]+)\s*tokens?\s*(?:\/|per\s*)min/i)
+        || q.match(/\bTPM\s*([\d,]+)/i);
+      if (tpm) upsertBucket(db, { provider_id: pr.id, kind: 'tokens_per_minute',
+        limit_v: Number(tpm[1].replace(/,/g, '')), window: 'minute',
+        source: 'catalog_quota_info' });
+    }
+    if (db.prepare("SELECT id FROM providers WHERE id='cloudflare'").get())
+      upsertBucket(db, { provider_id: 'cloudflare', kind: 'neurons_per_day',
+        limit_v: null, window: 'day', source: 'cloudflare_free_neurons' });
+  } catch (e) { /* buckets are additive; never block startup */ }
+}
+function bucketsFor(db, model) {
+  return db.prepare(`SELECT * FROM hub_quota_buckets
+    WHERE provider_id=? AND (model_id IS NULL OR model_id=?)`)
+    .all(model.provider_id, model.id);
+}
+function bucketView(b) {
+  const known = b.limit_v !== null && b.limit_v !== undefined;
+  return { id: b.id, provider_id: b.provider_id, model_id: b.model_id, kind: b.kind,
+    label: b.label || bucketLabel(b.kind),
+    limit: known ? b.limit_v : null, limit_label: known ? String(b.limit_v) : 'Unknown',
+    used: b.used, reserved: b.reserved,
+    remaining: known ? Math.max(0, b.limit_v - b.used - b.reserved) : null,
+    remaining_label: known ? String(Math.max(0, b.limit_v - b.used - b.reserved)) : 'Unknown',
+    window: b.window, reset_at: b.reset_at, source: b.source };
+}
+
+/* Reserve every applicable bucket or none, in one IMMEDIATE transaction
+ * (T4: one slot, 50 concurrent -> exactly one lease). Amounts: 1 request,
+ * est tokens, neurons estimated as tokens for Cloudflare when a limit is
+ * known (labelled estimate in the lease outcome). Unknown-limit buckets
+ * are recorded but never block (Unknown is not zero). */
+function reserve(db, model, est, requestId) {
+  const buckets = bucketsFor(db, model).filter(b => b.limit_v !== null && b.limit_v !== undefined);
+  if (!buckets.length) return { ok: true, leases: [] };
+  const nowMs = Date.now();
+  const amountFor = (b) => {
+    switch (b.kind) {
+      case 'requests_per_minute': case 'requests_per_day': case 'requests': return 1;
+      case 'tokens_per_minute': case 'tokens_per_day': case 'tokens':
+        return Math.ceil((est.tokens_in || 0) * 1.15) + (est.tokens_out || 0);
+      case 'neurons_per_day':
+        return Math.ceil((est.tokens_in || 0) * 1.15) + (est.tokens_out || 0);
+      case 'cost_micro': return est.cost_micro || 0;
+      default: return 1;
+    }
+  };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const leases = [];
+    for (const b0 of buckets) {
+      let b = db.prepare('SELECT * FROM hub_quota_buckets WHERE id=?').get(b0.id);
+      // Window reset: per-minute/day buckets replenish at reset_at.
+      if (b.reset_at && Date.parse(b.reset_at) <= nowMs) {
+        const next = b.window === 'minute' ? nowMs + 60000
+          : b.window === 'day' ? nowMs + 86400000 : null;
+        db.prepare('UPDATE hub_quota_buckets SET used=0,reset_at=? WHERE id=?')
+          .run(next ? iso(next) : null, b.id);
+        b = db.prepare('SELECT * FROM hub_quota_buckets WHERE id=?').get(b.id);
+      } else if (!b.reset_at && (b.window === 'minute' || b.window === 'day')) {
+        const next = nowMs + (b.window === 'minute' ? 60000 : 86400000);
+        db.prepare('UPDATE hub_quota_buckets SET reset_at=? WHERE id=?').run(iso(next), b.id);
+        b.reset_at = iso(next);
+      }
+      const amount = amountFor(b);
+      if (b.used + b.reserved + amount > b.limit_v) {
+        db.exec('ROLLBACK');
+        return { ok: false, reason: 'BUCKET_FULL', bucket: bucketView(b),
+          retry_after_ms: b.reset_at ? Math.max(0, Date.parse(b.reset_at) - nowMs) : null };
+      }
+      const leaseId = uid();
+      db.prepare('UPDATE hub_quota_buckets SET reserved=reserved+?,updated_at=? WHERE id=?')
+        .run(amount, iso(), b.id);
+      db.prepare(`INSERT INTO hub_leases(id,bucket_id,request_id,route_id,amount,status,created_at,expires_at)
+        VALUES(?,?,?,?,?,'active',?,?)`)
+        .run(leaseId, b.id, requestId || null, model.id, amount, iso(), iso(nowMs + 10 * 60000));
+      leases.push({ id: leaseId, bucket_id: b.id, amount, kind: b.kind });
+    }
+    db.exec('COMMIT');
+    return { ok: true, leases };
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
+  }
+}
+function settle(db, leases, outcome, actualTokens) {
+  for (const l of leases || []) {
+    const row = db.prepare('SELECT * FROM hub_leases WHERE id=?').get(l.id);
+    if (!row || row.status !== 'active') continue;
+    if (outcome === 'success') {
+      // Convert reservation to used; token-like buckets settle at actuals.
+      let usedAmt = row.amount;
+      const b = db.prepare('SELECT * FROM hub_quota_buckets WHERE id=?').get(row.bucket_id);
+      if (b && /tokens|neurons/.test(b.kind) && actualTokens != null)
+        usedAmt = Math.max(0, Math.round(actualTokens));
+      db.prepare('UPDATE hub_quota_buckets SET reserved=MAX(0,reserved-?),used=used+?,updated_at=? WHERE id=?')
+        .run(row.amount, usedAmt, iso(), row.bucket_id);
+      db.prepare("UPDATE hub_leases SET status='settled',outcome='success',settled_at=? WHERE id=?")
+        .run(iso(), l.id);
+    } else {
+      db.prepare('UPDATE hub_quota_buckets SET reserved=MAX(0,reserved-?),updated_at=? WHERE id=?')
+        .run(row.amount, iso(), row.bucket_id);
+      db.prepare("UPDATE hub_leases SET status='released',outcome=?,settled_at=? WHERE id=?")
+        .run(outcome || 'released', iso(), l.id);
+    }
+  }
+}
+
+/* ---------------- route state / health / speed ---------------- */
+function routeState(db, routeId) {
+  return db.prepare('SELECT * FROM hub_route_state WHERE route_id=?').get(routeId) || null;
+}
+function recordSpeed(db, model, ttftMs, latencyMs, source) {
+  try {
+    db.prepare(`INSERT INTO hub_speed_samples(id,model_id,provider_id,ttft_ms,latency_ms,source,at)
+      VALUES(?,?,?,?,?,?,?)`).run(uid(), model.id, model.provider_id,
+      ttftMs == null ? null : Math.round(ttftMs),
+      latencyMs == null ? null : Math.round(latencyMs), source || 'inference', iso());
+    const prev = routeState(db, model.id);
+    const blend = (old, v) => v == null ? old : (old == null ? v : Math.round(old * 0.6 + v * 0.4));
+    db.prepare(`INSERT INTO hub_route_state(route_id,provider_id,model_id,ttft_ms,latency_ms,last_checked_at,updated_at)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(route_id) DO UPDATE SET
+      ttft_ms=excluded.ttft_ms,latency_ms=excluded.latency_ms,
+      last_checked_at=excluded.last_checked_at,updated_at=excluded.updated_at`)
+      .run(model.id, model.provider_id, model.id,
+        blend(prev && prev.ttft_ms, ttftMs), blend(prev && prev.latency_ms, latencyMs),
+        iso(), iso());
+  } catch {}
+}
+function recordOutcome(db, model, ok, error) {
+  try {
+    const prev = routeState(db, model.id);
+    db.prepare(`INSERT INTO hub_route_state(route_id,provider_id,model_id,ok_count,fail_count,health,last_checked_at,last_error,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(route_id) DO UPDATE SET
+      ok_count=excluded.ok_count,fail_count=excluded.fail_count,health=excluded.health,
+      last_checked_at=excluded.last_checked_at,last_error=excluded.last_error,updated_at=excluded.updated_at`)
+      .run(model.id, model.provider_id, model.id,
+        (prev ? prev.ok_count : 0) + (ok ? 1 : 0),
+        (prev ? prev.fail_count : 0) + (ok ? 0 : 1),
+        ok ? 'green' : ((prev && prev.fail_count >= 2) ? 'red' : 'yellow'),
+        iso(), ok ? null : String((error && error.message) || error || '').slice(0, 200), iso());
+  } catch {}
+}
+/* Persist router2 failure state so ordering survives restarts. */
+function persistFailure(db, model, verdict) {
+  try {
+    const prev = routeState(db, model.id) || {};
+    const patch = { cooled_until: prev.cooled_until || null,
+      exhausted: prev.exhausted || 0, dead: prev.dead || 0,
+      suspect: prev.suspect || 0, context_cap: prev.context_cap || null,
+      last_empty_at: prev.last_empty_at || null };
+    if (verdict.code === 'RATE_LIMITED') patch.cooled_until = verdict.resetAt;
+    if (verdict.code === 'BUDGET_EXHAUSTED') patch.exhausted = 1;
+    if (verdict.code === 'ROUTE_DEAD') patch.dead = 1;
+    if (verdict.code === 'UNSUPPORTED_SUSPECT') patch.suspect = 1;
+    if (verdict.code === 'CONTEXT_LOWERED' && Number.isFinite(verdict.contextCap))
+      patch.context_cap = verdict.contextCap;
+    if (verdict.code === 'EMPTY_RESPONSE') patch.last_empty_at = Date.now();
+    db.prepare(`INSERT INTO hub_route_state(route_id,provider_id,model_id,cooled_until,exhausted,dead,suspect,context_cap,last_empty_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(route_id) DO UPDATE SET
+      cooled_until=excluded.cooled_until,exhausted=excluded.exhausted,dead=excluded.dead,
+      suspect=excluded.suspect,context_cap=excluded.context_cap,
+      last_empty_at=excluded.last_empty_at,updated_at=excluded.updated_at`)
+      .run(model.id, model.provider_id, model.id, patch.cooled_until, patch.exhausted,
+        patch.dead, patch.suspect, patch.context_cap, patch.last_empty_at, iso());
+    if (verdict.code === 'KEY_DEAD' && verdict.keyId)
+      db.prepare("UPDATE provider_keys SET cooldown_until=?,cooldown_reason='401 key rejected' WHERE id=?")
+        .run(iso(Date.now() + 3600000), verdict.keyId);
+  } catch {}
+}
+function routerStateFromDb(db) {
+  const st = R2.createState();
+  const nowMs = Date.now();
+  for (const r of db.prepare('SELECT * FROM hub_route_state').all()) {
+    if (r.cooled_until && r.cooled_until > nowMs) st.cooledPools.set(r.provider_id, r.cooled_until);
+    if (r.exhausted) { st.exhausted.add(r.provider_id); }
+    if (r.dead) st.routeDead.add(r.route_id);
+    if (r.suspect) st.suspect.add(r.route_id);
+    if (r.context_cap) st.contextCaps.set(r.route_id, r.context_cap);
+    if (r.last_empty_at) st.emptyAt.set(r.route_id, r.last_empty_at);
+  }
+  return st;
+}
+
+/* ---------------- candidate building + ordering ---------------- */
+function profileOf(reqModel, profile, body) {
+  if (body && body._goal) return body._goal.profile;
+  const p = (body && body.nika && body.nika.profile) || profile || '';
+  if (/code|coding/.test(p)) return 'coding';
+  if (/reason/.test(p)) return 'reasoning';
+  if (/fast/.test(p)) return 'fast';
+  if (/best|heavy/.test(p) || reqModel === 'auto:best') return 'heavy';
+  if (/agent/.test(p)) return 'agent';
+  return 'general';
+}
+function buildCandidate(db, m, ctx) {
+  const cls = GW.effectiveClass(m);
+  const local = cls === 'local';
+  const priceKnown = m.price_in !== null && m.price_in !== undefined
+    || m.price_out !== null && m.price_out !== undefined;
+  const canBill = local ? false
+    : cls === 'free' ? false
+    : cls === 'limited_time_paid' ? !(((m.price_in || 0) === 0) && ((m.price_out || 0) === 0) && priceKnown)
+    : true; // paid / unknown: can bill (T6 — "free" that might bill is money lane)
+  const rs = routeState(db, m.id);
+  const health = ctx.healthOf ? ctx.healthOf(m.id) : { status: 'unknown' };
+  const pool = ctx.poolFor ? ctx.poolFor(m.id) : null;
+  const caps = (() => { try { return JSON.parse(m.capabilities || '{}'); } catch { return {}; } })();
+  const capabilities = [];
+  if (caps.tools !== false) capabilities.push('tools');
+  if (caps.vision) capabilities.push('vision');
+  if (caps.json !== false) capabilities.push('json');
+  const buckets = bucketsFor(db, m).map(b => ({
+    id: b.id, kind: b.kind, limit: b.limit_v, used: b.used, reserved: b.reserved }));
+  const learning = ctx.brainScores && ctx.brainScores[m.provider_id + ':' + m.id];
+  return {
+    id: m.id, providerId: m.provider_id, modelId: m.upstream_id,
+    poolId: m.provider_id + ':' + m.id, approved: true,
+    userState: ctx.overrides[m.id] === 'exclude' ? 'exclude'
+      : ctx.overrides[m.id] === 'include' ? 'include' : 'default',
+    chat: (()=>{try{return require('./hero').modalitiesOf(m).includes('chat');}catch{return m.modality==='chat'||!m.modality;}})(), capabilities,
+    contextTokens: (rs && rs.context_cap) || m.context_limit || null,
+    local, canBill, limited: cls === 'limited_time_paid',
+    expiresAt: pool && pool.expires_at ? Date.parse(pool.expires_at) : null,
+    priceInPerM: m.price_in, priceOutPerM: m.price_out,
+    hasKey: true, // hard-filtered upstream (usable key / keyless local)
+    privacyOk: local || termsOf(db, m.provider_id).approved_internal === 1,
+    unstable: health.status === 'yellow' || health.status === 'red',
+    health: health.status === 'red' ? 'unstable' : health.status,
+    q: learning && learning.samples >= 3 ? learning.score : undefined,
+    ok: rs ? rs.ok_count : 0, fail: rs ? rs.fail_count : 0,
+    ttftMs: rs && rs.ttft_ms != null ? rs.ttft_ms
+      : (health.latency_ms != null ? health.latency_ms : null),
+    buckets: buckets.filter(b => b.limit !== null && b.limit !== undefined),
+    lastEmptyAt: rs ? rs.last_empty_at : null,
+    _model: m, _cls: cls,
+  };
+}
+/* Order hard-eligible models with Routing 2.0. ctx: {classification,
+ * reqModel, profile, body, est, overrides, healthOf, poolFor, ceilingUsd,
+ * spentUsd, exactId, fallbackAllowed, brainScores} */
+function order(db, models, ctx) {
+  const restricted = ['confidential', 'restricted'].includes(ctx.classification);
+  const internal = ctx.classification === 'internal';
+  const cands = models.map(m => buildCandidate(db, m, ctx));
+  // Terms gate is a hard gate in the new router: internal material only to
+  // approved providers; restricted already local-only upstream.
+  const termsRejected = [];
+  const gated = cands.filter(c => {
+    if (internal && !c.local && !c.privacyOk) { termsRejected.push(c); return false; }
+    return true;
+  });
+  const ceilingMicro = Math.max(0, Math.round(((ctx.ceilingUsd || 0) - (ctx.spentUsd || 0)) * 1e6));
+  const req = {
+    profile: profileOf(ctx.reqModel, ctx.profile, ctx.body),
+    estIn: ctx.est.tokens_in || 0, maxOut: ctx.est.tokens_out || 512,
+    requiredCapabilities: ctx.requiredCapabilities || [],
+    pinnedRouteId: ctx.exactId && !ctx.fallbackAllowed ? ctx.exactId : null,
+    fallbackRouteIds: ctx.chainOrder || null,
+    localOnly: restricted || ctx.reqModel === 'auto:private',
+    localFirst: ctx.reqModel === 'auto:private',
+    privacy: restricted ? 'restricted' : 'normal',
+    allowPaid: ceilingMicro > 0,
+    ceilingMicro,
+    activeRouteId: ctx.activeRouteId || null,
+  };
+  const state = routerStateFromDb(db);
+  const { ordered, rejected } = R2.orderCandidates(gated, req,
+    { state, includeRejected: true });
+  let list = ordered.map(r => ({ ...r.candidate._model,
+    _lane: r.lane, _score2: Math.round(r.score.S * 1000) / 1000,
+    _scoreParts: r.score }));
+  // Exact + fallback allowed: exact first, then the rest in router order.
+  if (ctx.exactId && ctx.fallbackAllowed) {
+    const i = list.findIndex(m => m.id === ctx.exactId);
+    if (i > 0) { const [m] = list.splice(i, 1); list.unshift(m); }
+  }
+  return { list, req,
+    rejected: [...rejected.map(r => ({ id: r.candidate.id, reason: r.reject })),
+      ...termsRejected.map(c => ({ id: c.id, reason: 'TERMS_NOT_APPROVED' }))] };
+}
+function logShadow(db, requestId, legacyList, newList) {
+  try {
+    const lt = legacyList[0] ? legacyList[0].id : null;
+    const nt = newList[0] ? newList[0].id : null;
+    db.prepare('INSERT INTO hub_shadow_log(id,request_id,legacy_top,new_top,agree,detail,at) VALUES(?,?,?,?,?,?,?)')
+      .run(uid(), requestId || null, lt, nt, lt === nt ? 1 : 0,
+        JSON.stringify({ legacy: legacyList.slice(0, 6).map(m => m.id),
+          new: newList.slice(0, 6).map(m => m.id) }), iso());
+  } catch {}
+}
+function routerMode(db) {
+  const env = process.env.NIKA_ROUTER;
+  if (env && ['legacy', 'shadow', 'new'].includes(env)) return env;
+  const v = db.prepare("SELECT v FROM settings WHERE k='router_mode'").get();
+  return v && ['legacy', 'shadow', 'new'].includes(v.v) ? v.v : 'new';
+}
+
+/* ---------------- notifications ---------------- */
+const PLAIN_KIND = {
+  model_vanished: 'A model is no longer listed by its provider',
+  model_live: 'A model is live again',
+  update_available: 'A Hub update is available',
+  update_failed: 'A Hub update check failed',
+  brain: 'NIKA Brain',
+  alert: 'Hub alert',
+};
+function plainTitle(kind, title) {
+  if (kind === 'model_vanished')
+    return 'A model is no longer listed by its provider';
+  return title || PLAIN_KIND[kind] || 'Notification';
+}
+function notify(db, n) {
+  const dedupe = n.dedupe_key || null;
+  if (dedupe && db.prepare('SELECT id FROM hub_notifications WHERE dedupe_key=?').get(dedupe))
+    return null;
+  const id = uid();
+  db.prepare(`INSERT INTO hub_notifications(id,kind,title,desc,model_id,provider_id,page,read,dismissed,dedupe_key,at)
+    VALUES(?,?,?,?,?,?,?,0,0,?,?)`)
+    .run(id, n.kind || 'info', plainTitle(n.kind, n.title), n.desc || '',
+      n.model_id || null, n.provider_id || null, n.page || null, dedupe, iso());
+  return id;
+}
+function notifications(db, limit) {
+  // Migrate legacy alerts + health notifications once (dedupe by key),
+  // so read state persists in one store across restarts.
+  try {
+    for (const a of db.prepare('SELECT * FROM alerts ORDER BY at DESC LIMIT 50').all())
+      notify(db, { kind: a.kind || 'alert', title: plainTitle(a.kind, a.kind),
+        desc: String(a.message || '').replace(/^model_vanished:\s*/i, ''),
+        dedupe_key: 'alert:' + a.id, page: 'models' });
+    const hn = db.prepare("SELECT v FROM settings WHERE k='health_notifications'").get();
+    for (const n of JSON.parse((hn && hn.v) || '[]'))
+      notify(db, { kind: 'model_live',
+        title: (n.display_name || n.model_id || 'Model') + ' is live again',
+        desc: n.message || '', model_id: n.model_id, provider_id: n.provider,
+        dedupe_key: 'health:' + (n.id || n.model_id + n.at), page: 'models' });
+  } catch {}
+  const rows = db.prepare(`SELECT * FROM hub_notifications WHERE dismissed=0
+    ORDER BY read ASC, at DESC LIMIT ?`).all(limit || 50);
+  return rows.map(r => ({ id: r.id, kind: r.kind, title: r.title, desc: r.desc,
+    model_id: r.model_id, provider_id: r.provider_id, page: r.page,
+    read: !!r.read, at: r.at }));
+}
+function markRead(db, id) {
+  if (id) db.prepare('UPDATE hub_notifications SET read=1,read_at=? WHERE id=?').run(iso(), id);
+  else db.prepare('UPDATE hub_notifications SET read=1,read_at=? WHERE read=0').run(iso());
+  // Keep legacy stores in sync so nothing resurrects as unread.
+  try {
+    db.prepare('UPDATE alerts SET acknowledged=1').run();
+    const hn = db.prepare("SELECT v FROM settings WHERE k='health_notifications'").get();
+    const notes = JSON.parse((hn && hn.v) || '[]').map(n => ({ ...n, seen: 1 }));
+    db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)')
+      .run('health_notifications', JSON.stringify(notes));
+  } catch {}
+  return { unread: db.prepare('SELECT COUNT(*)c FROM hub_notifications WHERE read=0 AND dismissed=0').get().c };
+}
+function dismiss(db, id) {
+  db.prepare('UPDATE hub_notifications SET dismissed=1,read=1,read_at=? WHERE id=?').run(iso(), id);
+  return { ok: true };
+}
+
+/* ---------------- Brain wiring ---------------- */
+let brain = null, brainTimer = null, lastCycle = null;
+function brainStore(db) {
+  return {
+    get: (k) => { const r = db.prepare('SELECT v FROM hub_brain_state WHERE k=?').get(k);
+      try { return r ? JSON.parse(r.v) : undefined; } catch { return undefined; } },
+    set: (k, v) => db.prepare('INSERT OR REPLACE INTO hub_brain_state(k,v) VALUES(?,?)')
+      .run(k, JSON.stringify(v)),
+  };
+}
+function startBrain(db, hooks) {
+  if (!Brain || brain) return brain;
+  const setting = (k) => { const r = db.prepare('SELECT v FROM settings WHERE k=?').get(k); return r && r.v; };
+  brain = Brain.createBrain({
+    clock: { now: () => Date.now() },
+    sensors: () => {
+      const models = hooks.approvedModels();
+      const external = models.filter(m => GW.effectiveClass(m) !== 'local'
+        && hooks.providerEnabled(m) && hooks.hasUsableKey(m));
+      const local = models.filter(m => GW.effectiveClass(m) === 'local');
+      const unapproved = termsList(db).filter(t => t.enabled && !t.approved_internal);
+      const pending = syncPendingApprovals(db);
+      return {
+        internet: hooks.internet !== false,
+        externalReadyRoutes: external.length,
+        externalReady: external.length > 0,
+        localReady: local.length > 0, localInstalled: local.length > 0,
+        paidEnabled: (+setting('paid_ceiling_usd') || 0) > 0,
+        dbTrusted: true, keyTrusted: true, brainTrusted: true,
+        opportunities: [...(pending.pending ? [{ kind: 'approve-model',
+          id: 'approve-model:pending', what: pending.pending + ' model(s) waiting for your approval',
+          why: 'Discovery found models; nothing is added until you approve.',
+          needs: 'Open Discovery and Add the ones you want.' }] : []),
+        ...unapproved.map(t => ({ kind: 'approve-provider',
+          id: 'approve-provider:' + t.provider_id, providerId: t.provider_id,
+          what: 'Approve ' + t.name + ' for internal material?',
+          why: 'Its data terms are Unknown, so internal requests cannot use it yet — public material only.',
+          needs: 'Approve it in Providers if you trust its data terms, or leave it public-only.' }))],
+      };
+    },
+    actions: {
+      execute: async (action) => {
+        db.prepare('INSERT INTO hub_router_events(id,kind,detail,at) VALUES(?,?,?,?)')
+          .run(uid(), 'brain:' + action.kind, JSON.stringify(action).slice(0, 500), iso());
+        if (action.kind === 'release-stale-lease') {
+          const stale = db.prepare("SELECT * FROM hub_leases WHERE status='active' AND expires_at<?")
+            .all(iso());
+          settle(db, stale.map(l => ({ id: l.id })), 'stale_lease_released');
+        }
+        if (action.kind === 'health-check' && hooks.probeHealth)
+          hooks.probeHealth('brain').catch(() => {});
+        return { ok: true };
+      },
+      notify: (message) => {
+        try {
+          db.prepare(`INSERT INTO hub_brain_voice(id,level,what,why,did,needs,at,read)
+            VALUES(?,?,?,?,?,?,?,0)`)
+            .run(uid(), message.level || 'daily', message.what || '', message.why || '',
+              message.did || '', message.needs || '', iso());
+          if (message.level === 'urgent' || message.level === 'attention')
+            notify(db, { kind: 'brain', title: message.what, desc: message.why,
+              page: 'overview',
+              dedupe_key: 'brain:' + (message.key || message.what) + ':' + iso().slice(0, 13) });
+        } catch {}
+      },
+    },
+    store: brainStore(db),
+  });
+  if (setting('brain_paused') === '1') brain.pause();
+  if (setting('brain_enabled') === '1') brain.start(); else brain.pause();
+  const tick = () => { brain.cycle({ type: 'timer' })
+    .then(r => { lastCycle = r; }).catch(() => {}); };
+  if (setting('brain_enabled') === '1') setTimeout(tick, 3000).unref?.();
+  return brain;
+}
+function brainEnabled(db){ try{return db.prepare("SELECT v FROM settings WHERE k='brain_enabled'").get()?.v==='1';}catch{return false;} }
+function brainSetEnabled(db, enabled){
+  db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run('brain_enabled', enabled?'1':'0');
+  if (brain){ if(enabled){brain.resume(); brain.start(); brain.cycle({type:'manual'}).catch(()=>{});} else {brain.pause(); brain.stop();} }
+  return brainStatus(db);
+}
+function brainStatus(db) {
+  if (!brain) return { available: false, enabled: brainEnabled(db), mode: 'UNKNOWN', paused: false,
+    voice: [], learning: { totalOutcomes: 0, routes: 0 }, recommendations: [] };
+  const st = brain.getState();
+  const voice = db.prepare('SELECT * FROM hub_brain_voice ORDER BY at DESC LIMIT 20').all()
+    .map(v => ({ id: v.id, level: v.level, what: v.what, why: v.why, did: v.did,
+      needs: v.needs, at: v.at, read: !!v.read }));
+  const scores = brain.routeScores();
+  return { available: true, enabled: brainEnabled(db), ...st,
+    mode_description: MODE_DESCRIPTIONS[st.mode] || st.mode,
+    pending_approvals: syncPendingApprovals(db).pending, voice,
+    route_scores: scores,
+    last_cycle: lastCycle ? { status: lastCycle.status, mode: lastCycle.mode,
+      diagnoses: lastCycle.diagnoses || [] } : null,
+    diagnosis: lastCycle && lastCycle.diagnoses && lastCycle.diagnoses[0]
+      ? lastCycle.diagnoses[0] : null };
+}
+function brainPause(db, paused) {
+  db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)')
+    .run('brain_paused', paused ? '1' : '0');
+  if (brain) { if (paused) brain.pause(); else brain.resume(); }
+  return brainStatus(db);
+}
+function brainEvent(event) {
+  if (brain) brain.handleEvent(event).then(r => { lastCycle = r; }).catch(() => {});
+}
+function brainOutcome(outcome) {
+  if (brain) { try { brain.recordOutcome(outcome); } catch {} }
+}
+function brainScores() {
+  if (!brain) return {};
+  try { return brain.routeScores(); } catch { return {}; }
+}
+function diagnose(error, ctx) {
+  if (!Brain) return null;
+  try { return Brain.diagnoseError(error, ctx || {}); } catch { return null; }
+}
+
+module.exports = { ensureSchema, seedTerms, termsOf, approveTerms, termsList,
+  syncBuckets, upsertBucket, bucketsFor, bucketView, bucketLabel, reserve, settle,
+  routeState, recordSpeed, recordOutcome, persistFailure, routerStateFromDb,
+  buildCandidate, order, logShadow, routerMode, notify, notifications,
+  markRead, dismiss, plainTitle, startBrain, brainStatus, brainPause, brainEnabled, brainSetEnabled,
+  brainEvent, brainOutcome, brainScores, diagnose, R2 };
+
+/* ---------------- Goal Auto (goal/intent routing) ----------------
+ * Deterministic, no model call: explicit nika.goal/intent wins; otherwise
+ * the last user message is classified by keyword into a routing profile.
+ * Goal Auto never crosses gates — it only chooses profile + capabilities. */
+const GOALS = {
+  coding:    { profile: 'coding',    capabilities: ['tools'],
+    description: 'Goal Auto · coding — code, debug and build work, tools required' },
+  reasoning: { profile: 'reasoning', capabilities: [],
+    description: 'Goal Auto · reasoning — research, plan and analyse' },
+  agent:     { profile: 'agent',     capabilities: ['tools'],
+    description: 'Goal Auto · agent — autonomous multi-step tool work' },
+  vision:    { profile: 'vision',    capabilities: ['vision'],
+    description: 'Goal Auto · vision — image understanding' },
+  fast:      { profile: 'fast',      capabilities: [],
+    description: 'Goal Auto · fast — quick answers, speed first' },
+  heavy:     { profile: 'heavy',     capabilities: [],
+    description: 'Goal Auto · heavy — long, complex work, headroom first' },
+  general:   { profile: 'general',   capabilities: [],
+    description: 'Goal Auto · general — everyday chat and writing' },
+};
+function classifyGoal(explicit, text) {
+  const e = String(explicit || '').toLowerCase().trim();
+  if (GOALS[e]) return { goal: e, source: 'explicit', ...GOALS[e] };
+  const alias = { code: 'coding', build: 'coding', debug: 'coding',
+    research: 'reasoning', plan: 'reasoning', analyse: 'reasoning',
+    analyze: 'reasoning', autonomous: 'agent', image: 'vision',
+    quick: 'fast', complex: 'heavy', write: 'general', chat: 'general' };
+  if (alias[e]) return { goal: alias[e], source: 'explicit', ...GOALS[alias[e]] };
+  const t = String(text || '').toLowerCase();
+  const rules = [
+    ['vision', /\b(image|photo|picture|screenshot|diagram)\b/],
+    ['coding', /\b(code|bug|debug|function|compile|typescript|javascript|python|sql|api|refactor|test suite|stack trace)\b/],
+    ['agent', /\b(agent|autonomous|multi-step|use tools|browse and|execute the plan)\b/],
+    ['reasoning', /\b(research|analyse|analyze|plan|strategy|compare|evaluate|why does|explain deeply)\b/],
+    ['fast', /\b(quick|quickly|briefly|one line|short answer|tldr)\b/],
+    ['heavy', /\b(long document|entire|comprehensive|in depth|detailed report)\b/],
+  ];
+  for (const [goal, re] of rules)
+    if (re.test(t)) return { goal, source: 'inferred', ...GOALS[goal] };
+  return { goal: 'general', source: 'default', ...GOALS.general };
+}
+/* Models awaiting owner approval: notify once per proposal, never auto-add. */
+function syncPendingApprovals(db) {
+  let created = 0;
+  try {
+    const rows = db.prepare(
+      "SELECT * FROM discovery_proposals WHERE status='pending' ORDER BY created_at DESC LIMIT 100").all();
+    for (const r of rows) {
+      const id = notify(db, { kind: 'model_awaiting_approval',
+        title: 'A model is waiting for your approval',
+        desc: (r.display_name || r.model_id) + ' from ' + r.provider +
+          ' was discovered. Nothing is added until you approve it in Discovery.',
+        model_id: r.model_id, provider_id: r.provider, page: 'models',
+        dedupe_key: 'proposal:' + r.id });
+      if (id) created++;
+    }
+    return { pending: rows.length, notified: created };
+  } catch { return { pending: 0, notified: 0 }; }
+}
+const MODE_DESCRIPTIONS = {
+  SAFE: 'SAFE — database, key store or Brain integrity untrusted: paid and external routes stopped.',
+  OFFLINE: 'OFFLINE — no internet: local routing, background held, no provider blamed.',
+  LOCAL_ONLY: 'LOCAL_ONLY — no external route ready: local routing only.',
+  CONSERVE: 'CONSERVE — free allowance forecast to run out before reset: background paused, strong model protected.',
+  FRAGILE: 'FRAGILE — exactly one external route ready: local fallback readied.',
+  NORMAL: 'NORMAL — routing normally, free first within your ceiling.',
+};
+module.exports.classifyGoal = classifyGoal;
+module.exports.GOALS = GOALS;
+module.exports.syncPendingApprovals = syncPendingApprovals;
+module.exports.MODE_DESCRIPTIONS = MODE_DESCRIPTIONS;

@@ -1,0 +1,18 @@
+import fs from 'node:fs';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('drawer width responsive capped',html.includes('width:min(580px,100vw)')&&html.includes('max-width:100vw'));
+ok('drawer overflow-x hidden, y auto',html.includes('overflow-y:auto;overflow-x:hidden'));
+ok('scrollbar gutter stable',html.includes('scrollbar-gutter:stable'));
+ok('inner wrapper equal padding 36',html.includes('.drawer-inner{box-sizing:border-box;width:100%;max-width:100%;padding:30px 36px 44px'));
+ok('openD wraps content in inner',html.includes('<div class="drawer-inner">'));
+ok('drawer inputs inset no right margin',html.includes('.drawer input,.drawer select,.drawer textarea{width:100%;max-width:100%;margin-right:0}'));
+ok('no negative margins in drawer',!(html.match(/\.drawer[^{]*\{[^}]*\}/g)||[]).some(r=>/margin[^:]*:\s*-/.test(r)));
+ok('body overflow-x clip',html.includes('html,body{overflow-x:clip'));
+ok('wizbox bounded scroll',html.includes('.wizbox{max-height:92vh;overflow-y:auto;overflow-x:hidden}'));
+ok('narrow drawer padding 24',html.includes('.drawer-inner{padding:26px 24px 40px}'));
+ok('version pkg rc',/^1\.0\.0-rc\.\d+$/.test(JSON.parse(fs.readFileSync('package.json','utf8')).version));
+ok('form inset law present',html.includes('form inset law'));
+ok('card padding generous',html.includes('padding:28px'));
+ok('drawer/wiz inset 36',html.includes('.drawer-inner,.wizbox{padding-left:36px;padding-right:36px}'));
+console.log(`wave13: ${pass}/${pass+fail}`);process.exit(fail?1:0);

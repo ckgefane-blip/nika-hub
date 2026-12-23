@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+let pass=0,fail=0;const t=(n,c)=>{console.log((c?'PASS ':'FAIL ')+n);c?pass++:fail++};
+const h=fs.readFileSync('public/index.html','utf8'),s=fs.readFileSync('src/server.js','utf8'),a=fs.readFileSync('src/autoclients.js','utf8'),m=fs.readFileSync('electron/main.js','utf8');
+t('N04 pending id filter',h.includes('!pendingIds.has(id)'));
+t('N01 pause unconfirmed',h.includes('Pause unconfirmed'));
+t('N16 disconnected outranks drift',h.indexOf("status==='disconnected'||c.opted_out")<h.indexOf('c.config_drift'));
+t('N27 backup_kind absent',a.includes("backup_kind")&&h.includes("backup_kind==='absent'"));
+t('silent paid unknown price blocked',s.includes('if(est===null)return false; // unknown price: fail closed at any ceiling')&&s.includes('paidSpentUsd()+reservedUsd()+est<=ceiling'));
+t('limited_time priced ceiling checked',s.includes("cls==='limited_time_paid'"));
+t('exports use downloadApi',!h.includes('href="/api')&&h.includes('downloadApi'));
+t('update check sends console token',m.includes('X-NIKA-Console-Token'));
+t('quota reset replenishes',s.includes('UPDATE quota_windows SET used=0'));
+t('connected providers need enabled key',s.includes('JOIN provider_keys'));
+console.log(`wave49 ${pass} PASS ${fail} FAIL`);process.exit(fail?1:0);

@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+const css=html.split('<style>')[1].split('</style>')[0];
+ok('global border-box',css.includes('*,*::before,*::after{box-sizing:border-box}'));
+ok('card overflow visible no inner scrollbar',css.includes('.card{overflow:visible'));
+ok('cards grid minmax min320',css.includes('repeat(auto-fill,minmax(min(320px,100%),1fr))'));
+ok('inputs margin 0 max-width',css.includes('input,select,textarea{margin:0;max-width:100%'));
+ok('header wraps',css.includes('.row1{flex-wrap:wrap'));
+ok('search flex shrink',css.includes('.search{flex:1 1 220px;min-width:180px'));
+ok('row2 note flex no overlap',css.includes('.row2 .note{margin-left:auto;display:flex'));
+ok('drawer inset 40',css.includes('.drawer-inner{padding:34px 40px 48px}'));
+ok('preset head wraps',css.includes('.preset .phead{align-items:flex-start;flex-wrap:wrap}'));
+ok('chips wrap',css.includes('.chip,.badge{white-space:normal'));
+ok('no stray invalid css vars',!css.includes('--cyan:#40d6ea;--violet:#a898fa;--amber:#efb765;--blue:#7198ff;--ok:#4fd0a0;--err:#f27790;\n--sans'));
+ok('version pkg rc',/^1\.0\.0-rc\.\d+$/.test(JSON.parse(fs.readFileSync('package.json','utf8')).version));
+console.log(`wave14: ${pass}/${pass+fail}`);process.exit(fail?1:0);

@@ -1,0 +1,30 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('page6 reference sections',['Evaluation suite','Run configuration','Evaluation results','Score history','Active run','Failed run example','Score rubric','Promote into routing'].every(s=>html.includes(s)));
+ok('profile menu upload/remove/settings',html.includes('id="profilemenu"')&&html.includes('Upload image')&&html.includes('Remove image')&&html.includes('uploadAvatar')&&html.includes('ownerInitials'));
+ok('avatar local resize, CSP-safe',html.includes('readAsDataURL')&&html.includes("toDataURL('image/jpeg'")&&!html.includes('URL.createObjectURL(f)'));
+const dir='/tmp/nika-wave36-data';fs.rmSync(dir,{recursive:true,force:true});
+const port=18437,base='http://127.0.0.1:'+port;
+const srv=spawn('node',['src/server.js'],{env:{...process.env,NIKA_DATA:dir,PORT:String(port)},stdio:'ignore'});
+try{for(let i=0;i<60;i++){try{const r=await fetch(base+'/api/profile');if(r.ok)break}catch(e){}await new Promise(r=>setTimeout(r,250))}
+ const j=async(p,o)=>{const r=await fetch(base+p,o);return{s:r.status,j:await r.json().catch(()=>({}))}};
+ let p=await j('/api/profile');ok('profile defaults Awore no avatar',p.j.profile.name==='Awore'&&p.j.profile.avatar===null);
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+ p=await j('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Awore Owner',avatar:png})});
+ ok('profile name+avatar saved',p.j.profile.name==='Awore Owner'&&p.j.profile.avatar===png);
+ p=await j('/api/profile');ok('profile persisted',p.j.profile.avatar===png);
+ const st=await j('/api/settings');ok('avatar excluded from settings',!JSON.stringify(st.j).includes('iVBORw0'));
+ p=await j('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:'data:text/html;base64,PHNjcmlwdD4='})});
+ ok('non-image avatar rejected',p.s===400);
+ p=await j('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({avatar:null})});
+ ok('avatar removed initials fallback',p.j.profile.avatar===null);
+ const q=await j('/api/quality');const names=q.j.suites.map(s=>s.name).join('|');
+ ok('8 suite families',['Coding','Reasoning','Tool use','Structured output','Long context','Contract conformance','Fault injection','Soak test'].every(f=>names.includes(f)));
+ ok('quality payload',Array.isArray(q.j.models)&&q.j.paid_ceiling_usd===0&&'schedule' in q.j);
+ const csv=await fetch(base+'/api/quality/export').then(r=>r.text());
+ ok('quality export CSV',csv.startsWith('at,suite,model_id,score'));
+ const pr=await j('/api/quality/promote',{method:'POST'});ok('promote honest no runs',pr.j.promoted===0);
+}catch(e){ok('wave36 flow '+e.message,false)}finally{srv.kill('SIGKILL')}
+console.log(`wave36: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

@@ -1,0 +1,46 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';import os from 'node:os';import path from 'node:path';
+let pass=0,fail=0;const ok=(n,c)=>{if(c){pass++;console.log('PASS',n)}else{fail++;console.log('FAIL',n)}};
+const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const cat=fs.readFileSync(new URL('../src/catalog.js',import.meta.url),'utf8');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nika27-'));const port=18927;
+const child=spawn('node',['src/server.js'],{cwd:new URL('..',import.meta.url).pathname,env:{...process.env,PORT:String(port),NIKA_DATA:dir},stdio:'pipe'});
+const B=`http://127.0.0.1:${port}`;const j=async(p,o)=>{const r=await fetch(B+p,o);return r.json()};
+try{
+ for(let i=0;i<50;i++){try{const h=await j('/healthz');if(h.ok)break}catch(e){}await new Promise(r=>setTimeout(r,200))}
+ const presets=(await j('/api/connect/presets')).presets;
+ const ag=presets.find(p=>p.id==='antigravity');
+ ok('Antigravity preset in Add-model list',!!ag&&/Antigravity/.test(ag.name)&&/Gemini/.test(ag.name));
+ ok('Antigravity Get API key = Google AI Studio',ag&&ag.get_key_url==='https://aistudio.google.com/apikey');
+ ok('catalog 93 presets',presets.length===93);
+ const search=q=>presets.filter(p=>(p.name+' '+(p.search_terms||'')).toLowerCase().includes(q));
+ ok('search antigravity finds preset',search('antigravity').some(p=>p.id==='antigravity'));
+ ok('search claude code maps Anthropic',search('claude code').some(p=>p.id==='anthropic'));
+ ok('search codex maps OpenAI',search('codex').some(p=>p.id==='openai'));
+ ok('search copilot maps GitHub',search('copilot').some(p=>p.id==='github-models'));
+ ok('search studio maps Google/Antigravity',search('jael ai').length>0);
+ ok('dropdown search uses search_terms',html.includes('x.search_terms')&&html.includes('Antigravity, Claude Code, Codex'));
+ const dry=await j('/api/clients/dry-run',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+ ok('dry-run 15 clients incl Antigravity, 0 writes',dry.clients.length===15&&dry.clients.some(c=>c.id==='antigravity')&&dry.writes===0);
+ let rp=await j('/api/routing/profiles',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'save',name:'rc23 test',weights:{coding:50,tool_use:25,structured:25},constraints:{task_family:'Coding',quality_floor:0.8}})});
+ ok('routing profile save persists',rp.profiles.some(p=>p.name==='rc23 test'));
+ const saved=rp.profiles.find(p=>p.name==='rc23 test');
+ rp=await j('/api/routing/profiles',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'activate',id:saved.id,name:saved.name,weights:JSON.parse(saved.weights),constraints:JSON.parse(saved.constraints)})});
+ const routing=await j('/api/routing');
+ ok('routing activate persists',routing.active_profile===saved.id);
+ const cls=await j('/api/security/classify-test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:'hello',declared:'confidential'})});
+ ok('classify confidential local-only',cls.local_only===true&&cls.external_allowed===false);
+ const bk=await j('/api/backup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({passphrase:'rc23-test-pass'})});
+ const list=await j('/api/backup/list');
+ ok('backup list live + tables',list.backups.length>=1&&list.tables>0);
+ const ver=await j('/api/backup/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({file:bk.file,passphrase:'rc23-test-pass'})});
+ ok('backup verify ok',ver.verified===true);
+ const bad=await j('/api/backup/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({file:bk.file,passphrase:'wrong'})});
+ ok('backup verify wrong pass refused',bad.verified===false);
+ ok('tabs wired (routing/quality/access/security/settings)',html.includes("setTab('_rpTab'")&&html.includes('qualitySelect(')&&html.includes("window._accTab=")&&html.includes("secTabGo('")&&html.includes('verifyBackupUI()'));
+ ok('filters wired (models/traffic/agents)',html.includes('window._mpf=this.value')&&html.includes('window._tf.client=this.value')&&html.includes('window._clientQ=this.value'));
+ ok('no placeholder toasts for wired tabs',!html.includes("toast('New profile draft")&&!html.includes('Local confidential</b>'));
+ ok('responsive wrap CSS',html.includes('overflow-wrap:anywhere')&&html.includes('@media(max-width:1280px)')&&html.includes('@media(max-width:800px)'));
+ ok('version rc25 visible',html.includes('NIKA HUB v1.0.0-rc.37'));
+}finally{child.kill('SIGKILL')}
+console.log(`wave27: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

@@ -1,0 +1,32 @@
+import './console-auth.mjs';
+import fs from 'node:fs';import {spawn} from 'node:child_process';
+let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log((c?'PASS':'FAIL')+' '+n)};
+const html=fs.readFileSync('public/index.html','utf8');
+ok('page11 reference sections',['Privacy posture','Loopback only','Telemetry','Body capture','Vault','Locked','Classification rules','Binding labels','Rule order','Detection patterns','Test content (local only)','Provider policy','Acknowledge policy change','Audit log inspector (append-only)','Invariant checks','Not yet proven','Residual risks','Export log','Edit rules'].every(s=>html.includes(s)));
+ok('page11 no illustrative banner',!html.includes('ILLUSTRATIVE DESIGN'));
+const dir='/tmp/nika-wave41-data';fs.rmSync(dir,{recursive:true,force:true});
+const port=18446,base='http://127.0.0.1:'+port;
+const srv=spawn('node',['src/server.js'],{env:{...process.env,NIKA_DATA:dir,PORT:String(port)},stdio:'ignore'});
+const post=async(p,b)=>{const r=await fetch(base+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});return{r,j:await r.json()}};
+try{for(let i=0;i<60;i++){try{const r=await fetch(base+'/api/security/scan');if(r.ok)break}catch(e){}await new Promise(r=>setTimeout(r,250))}
+ let scan=await fetch(base+'/api/security/scan').then(r=>r.json());
+ ok('scan invariant checks live',Array.isArray(scan.checks)&&scan.checks.length>=8&&scan.bind==='127.0.0.1'&&scan.telemetry==='None'&&scan.body_capture==='Off');
+ ok('scan patterns listed',scan.patterns.length===4&&scan.patterns.some(p=>p.kind==='pii'));
+ const t1=await post('/api/security/classify-test',{text:'Here is a customer email jane@example.invalid and their account number 0000-TEST-0000.',declared:'public'});
+ ok('classify PII raises to confidential local-only',t1.j.effective==='confidential'&&t1.j.local_only===true&&t1.j.specifics.includes('email')&&t1.j.specifics.includes('account number'));
+ const t2=await post('/api/security/classify-test',{text:'hello world',declared:'public'});
+ ok('classify clean public allowed',t2.j.effective==='public'&&t2.j.external_allowed===true&&t2.j.matches.length===0);
+ const t3=await post('/api/security/classify-test',{text:'api_key = abcdefghijklmnop',declared:'public'});
+ ok('classify secret raises to restricted',t3.j.effective==='restricted'&&t3.j.local_only===true);
+ const t4=await post('/api/security/classify-test',{text:'hello',declared:'confidential'});
+ ok('classify never lowers declared',t4.j.effective==='confidential');
+ let audit=await fetch(base+'/api/audit').then(r=>r.json());
+ ok('classify-test not audited',!audit.audit.some(a=>String(a.target).includes('classify-test')));
+ const exp=await fetch(base+'/api/audit/export');
+ const csv=await exp.text();
+ ok('audit export csv',exp.ok&&csv.startsWith('at,actor,action,target,detail'));
+ const ack=await post('/api/settings',{provider_policy_ack:new Date().toISOString()});
+ scan=await fetch(base+'/api/security/scan').then(r=>r.json());
+ ok('policy acknowledge persisted',ack.r.ok&&!!scan.policy_ack);
+}catch(e){ok('wave41 flow '+e.message,false)}finally{srv.kill('SIGKILL')}
+console.log(`wave41: ${pass} pass, ${fail} fail`);process.exit(fail?1:0);

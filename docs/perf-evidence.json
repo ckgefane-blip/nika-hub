@@ -1,0 +1,20 @@
+{
+  "measured_at": "2026-12-19T10:06:33.549Z",
+  "upstream": "mock (local, labelled)",
+  "node": "v24.22.1",
+  "platform": "linux x64",
+  "startup_ms_to_healthz": 141,
+  "rss_mb_before_soak": 69.9,
+  "rss_mb_after_soak": 304.3,
+  "soak": {
+    "requests": 5000,
+    "concurrency": 50,
+    "errors": 0,
+    "wall_ms": 12484,
+    "req_per_s": 400.5,
+    "p50_ms": 114,
+    "p95_ms": 205,
+    "p99_ms": 373,
+    "max_ms": 802
+  }
+}

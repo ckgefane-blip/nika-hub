@@ -1,0 +1,18 @@
+import fs from 'node:fs';
+let pass=0,fail=0;const ok=(n,c)=>{if(c){pass++;console.log('PASS',n)}else{fail++;console.log('FAIL',n)}};
+const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const pkg=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+const srv=fs.readFileSync(new URL('../src/server.js',import.meta.url),'utf8');
+const nsi=fs.readFileSync(new URL('../electron/installer.nsi',import.meta.url),'utf8');
+ok('rc25 compact reference typography present',html.includes('rc.24 compact reference typography/density'));
+ok('body 13px/1.42',html.includes('body{font-size:13px;line-height:1.42'));
+ok('tokens body13 small12 title28 card15',html.includes('--fs-sm:12px;--fs-md:13px;--fs-lg:15px')&&html.includes('--fs-2xl:28px'));
+ok('page title 28, subtitle 13.5',html.includes('.ph h1{font-size:28px')&&html.includes('.ph p{font-size:13.5px'));
+ok('card title 15, card padding 16/18',html.includes('.card h3,.hero-card h3,.sec-head h3{font-size:15px')&&html.includes('.card,.hero-card{padding:16px 18px'));
+ok('table 13 dense cells',html.includes('table{font-size:13px')&&html.includes('td{padding:8px 10px'));
+ok('sidebar 13, navgroup 13.5',html.includes('.sidenav button{padding:6px 10px')&&html.includes('font-size:13px;line-height:1.32')&&html.includes('.navgroup{margin:9px 0 3px;padding:5px 6px;gap:8px;font-size:13.5px'));
+ok('buttons/forms compact',html.includes('min-height:34px')&&html.includes('input,select,textarea{padding:8px 10px')&&html.includes('min-height:36px'));
+ok('drawer compact',html.includes('.drawer-inner{padding:24px 26px 36px}'));
+ok('no inline oversized 22/26px',!html.includes('style="font-size:22px"')&&!html.includes('style="font-size:26px"'));
+ok('version rc25 pkg+server+nsi+visible',pkg.version==='1.0.0-rc.37'&&srv.includes('1.0.0-rc.37')&&nsi.includes('1.0.0-rc.37')&&html.includes('NIKA HUB v1.0.0-rc.37'));
+console.log(`wave29 ${pass} PASS ${fail} FAIL`);process.exit(fail?1:0);

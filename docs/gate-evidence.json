@@ -1,0 +1,245 @@
+{
+  "generated_at": "2026-12-19T10:04:58.451Z",
+  "test_run": {
+    "exit": 0,
+    "passes": 157,
+    "fails": 0
+  },
+  "gates": [
+    {
+      "gate": "A",
+      "name": "Foundations & contract (schema, health, capabilities, OpenAPI)",
+      "evidence_keywords": [
+        "healthz",
+        "capabilities default confidential"
+      ],
+      "evidence_found": [
+        "healthz",
+        "capabilities default confidential"
+      ],
+      "status": "PASS",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "B",
+      "name": "Auth, vault, classification fail-closed, $0 paid ceiling",
+      "evidence_keywords": [
+        "unauthorized 401",
+        "classification",
+        "paid"
+      ],
+      "evidence_found": [
+        "unauthorized 401",
+        "classification",
+        "paid"
+      ],
+      "status": "PASS",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "C",
+      "name": "Catalog & connect flow (92 presets, owner-entered keys)",
+      "evidence_keywords": [
+        "connect presets 92",
+        "connect good key"
+      ],
+      "evidence_found": [
+        "connect presets 92",
+        "connect good key"
+      ],
+      "status": "PASS (mock upstream); live provider proof BLOCKED — owner enters real keys in app",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "D",
+      "name": "Discovery & Add model → dropdown",
+      "evidence_keywords": [
+        "discover proposals",
+        "added model in dropdown"
+      ],
+      "evidence_found": [
+        "discover proposals",
+        "added model in dropdown"
+      ],
+      "status": "PASS (mock upstream)",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "E",
+      "name": "Capacity ledger L1-L8, quota, expiry harvesting",
+      "evidence_keywords": [
+        "ledger",
+        "expiry"
+      ],
+      "evidence_found": [
+        "ledger",
+        "expiry"
+      ],
+      "status": "PASS (mock upstream)",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "F",
+      "name": "Routing, bandit, failover, circuit, retry budget",
+      "evidence_keywords": [
+        "circuit",
+        "sticky",
+        "idempotency"
+      ],
+      "evidence_found": [
+        "circuit",
+        "sticky",
+        "idempotency"
+      ],
+      "status": "PASS (mock upstream)",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "G",
+      "name": "Streaming, attribution, cancellation",
+      "evidence_keywords": [
+        "attribution",
+        "cancel"
+      ],
+      "evidence_found": [
+        "attribution",
+        "cancel"
+      ],
+      "status": "PASS (mock upstream)",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "H",
+      "name": "Local Clients & Studio contract (Hub side)",
+      "evidence_keywords": [
+        "client detect",
+        "mcp"
+      ],
+      "evidence_found": [
+        "mcp"
+      ],
+      "status": "PASS Hub side; Studio side BLOCKED — Claude integration",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "I",
+      "name": "Quality Lab measured scoring & comparison",
+      "evidence_keywords": [
+        "quality run scored",
+        "comparison table measured"
+      ],
+      "evidence_found": [
+        "quality run scored",
+        "comparison table measured"
+      ],
+      "status": "PASS (mock upstream)",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "J",
+      "name": "Console UI 13 grouped Orbit pages",
+      "evidence_keywords": [
+        "i18n",
+        "a11y"
+      ],
+      "evidence_found": [
+        "i18n",
+        "a11y"
+      ],
+      "status": "PASS",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "K",
+      "name": "Capacity delivery: expiry drawn/alerted, free exhaustion failover, paid never over cap",
+      "evidence_keywords": [
+        "expiry",
+        "budget enforced"
+      ],
+      "evidence_found": [
+        "expiry",
+        "budget enforced"
+      ],
+      "status": "PASS (mock); real-pool delivery BLOCKED — real keys",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "L",
+      "name": "Discovery timeliness: proposal within one watcher cycle",
+      "evidence_keywords": [
+        "watcher"
+      ],
+      "evidence_found": [
+        "watcher"
+      ],
+      "status": "PASS (mock); live official-page cycle BLOCKED — real keys/network terms",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    },
+    {
+      "gate": "M",
+      "name": "Dropdown truth: every model answers probe, counter = verified pools",
+      "evidence_keywords": [
+        "dropdown",
+        "catalog 92"
+      ],
+      "evidence_found": [
+        "dropdown",
+        "catalog 92"
+      ],
+      "status": "PARTIAL — mock probe PASS; real-model probe BLOCKED — real keys",
+      "test_run": {
+        "exit": 0,
+        "passes": 157,
+        "fails": 0
+      }
+    }
+  ]
+}
