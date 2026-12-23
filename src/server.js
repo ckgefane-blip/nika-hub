@@ -3461,8 +3461,7 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
  html,body{margin:0;height:100%;background:#0B1F33;color:#EAF6F8;font-family:"Segoe UI",system-ui,sans-serif}
  .wrap{box-sizing:border-box;height:100%;display:flex;flex-direction:column;justify-content:center;padding:34px 40px;gap:14px}
  .brand{display:flex;align-items:center;gap:14px}
- .brand img.icon{width:52px;height:52px;object-fit:contain}
- .brand img.word{height:34px;object-fit:contain}
+ .brand img.word{height:40px;object-fit:contain}
  h1{font-size:20px;font-weight:600;margin:6px 0 0}
  .msg{font-size:13.5px;color:#B9D6DE;min-height:20px}
  .bar{height:10px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden}
@@ -3471,8 +3470,7 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
  .err{color:#FFB4A2}
  button{align-self:flex-end;background:#17C3AE;color:#04222B;border:0;border-radius:8px;padding:9px 22px;font-size:13.5px;font-weight:600;cursor:pointer;display:none}
 </style></head><body><div class="wrap">
- <div class="brand"><img class="icon" src="/app-icon.png?v=${APP_VERSION}" alt="NIKA Hub">
- <img class="word" src="/logo-dark.png?v=${APP_VERSION}" alt="NIKA Hub"></div>
+ <div class="brand"><img class="word" src="/logo-dark.png?v=${APP_VERSION}" alt="NIKA Hub"></div>
  <h1 id="title">Updating NIKA Hub…</h1>
  <div class="msg" id="msg">Preparing update…</div>
  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barWrap" aria-label="Update progress"><div class="fill" id="fill"></div></div>
