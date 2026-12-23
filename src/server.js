@@ -776,6 +776,8 @@ function requireScope(req,res,...want){const c=auth(req);
  if(!hasScope(c,...want)){err(res,403,'insufficient_scope',
   'Token scope does not allow this (needs '+want.join(' or ')+')');return null;}
  return c;}
+let inFlightInference=0;
+route('GET','/api/menu/state',(req,res)=>send(res,200,{theme:setting('theme')||'system',brain_paused:setting('brain_paused')==='1',brain_enabled:setting('brain_enabled')==='1',in_flight:inFlightInference,version:APP_VERSION}));
 route('GET','/healthz',(req,res)=>send(res,200,{status:'ok',app:'NIKA Hub',version:APP_VERSION,port:server.address()?.port||null}));
 route('GET','/readyz',(req,res)=>send(res,200,{status:'ready',models:approvedModels().length}));
 route('GET','/nika/v1/capabilities',(req,res)=>send(res,200,{api_versions:['v1'],inference:{chat_completions:true,responses:true,anthropic_messages:true,embeddings:true,streaming:true,cancellation:true},features:{tools:true,structured_outputs:true,vision:true,mcp:true,fusion:true,compression:true,hedging:true,discovery_watchers:true,connect_flow:true,circuit_breaker:true,sticky_sessions:true,idempotency:true,prometheus_metrics:true,client_detection:true,auto_client_configuration:true,playground:true,command_palette:true,modalities:P567.MODALITY_IDS,keys_depth:true,analytics:true,logs_inspector:true,degraded_mode:setting('degraded_mode')==='1',external_routing_paused:externalPaused()},classification:{supported:C.CLASSES,default:'internal',external_client_default:'internal',per_client:true},attribution:{provider:true,upstream_model:true,hub_model:true,fallback:true,mapped_to_auto:true},model_mapping:{specific_chat_name_maps_to_eligible_auto:true,paid_ceiling_respected:true,local_only_respected:true},virtual_models:['auto:free-first','auto:best','auto:private','auto:goal',...H.listChains(db).map(c=>c.callable)]}));
@@ -1598,7 +1600,7 @@ route('GET','/api/backup/list',(req,res)=>{
 route('GET','/api/diagnostics/bundle',(req,res)=>{
  const scrub=k=>/avatar|secret|token|key|pass|credential|vault/i.test(k);
  const settings=Object.fromEntries(db.prepare('SELECT k,v FROM settings').all()
-  .filter(r=>!scrub(r.k)).map(r=>[r.k,r.v]));
+  .filter(r=>!scrub(r.k)).map(r=>[r.k,/sk-[A-Za-z0-9_-]{8,}|nik_[A-Za-z0-9_-]{8,}|Bearer\s+\S+|api[_-]?key\s*[:=]/i.test(String(r.v))?'[redacted]':r.v]));
  const counts={};for(const t of require('./db').TABLES){try{counts[t]=db.prepare('SELECT COUNT(*)c FROM '+t).get().c}catch{counts[t]=null}}
  const bundle={format:'nika-diagnostics',version:APP_VERSION,generated_at:now(),
   secret_scrubbing:'enabled',system:{platform:process.platform,arch:process.arch,node:process.version},
@@ -3197,6 +3199,8 @@ function adminGate(req,res,u){
  else err(res,401,'admin_unauthorized','Admin API needs the console token (open the Hub console) or an admin-scoped token');
  return false;}
 const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://x');
+ const isInference=req.method==='POST'&&/^\/(?:v1\/)+(chat\/completions|messages|responses|embeddings)$/.test(u.pathname);
+ if(isInference){inFlightInference++;let done=false;const dec=()=>{if(!done){done=true;inFlightInference=Math.max(0,inFlightInference-1);}};res.on('finish',dec);res.on('close',dec);}
  u.pathname=u.pathname.replace(/^(?:\/v1)+(?=\/|$)/,'/v1').replace(/\/$/,'')||'/'; // rc40 double-/v1 normalize
  if(u.pathname.startsWith('/api/')&&!adminGate(req,res,u))return;
  if(u.pathname.startsWith('/api/')&&!(req.method==='POST'&&u.pathname==='/api/settings')){const rl= // settings exempt: owner recovery path if limit set too low
