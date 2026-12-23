@@ -1,5 +1,5 @@
 import './console-auth.mjs';
-import http from 'http';import fs from 'fs';import {spawn} from 'child_process';
+import http from 'http';import fs from 'fs';import os from 'os';import path from 'path';import {fileURLToPath} from 'url';import {spawn} from 'child_process';
 let pass=0,fail=0;const ok=(n,c)=>{c?pass++:fail++;console.log(c?'PASS':'FAIL',n)};
 const mock=http.createServer((req,res)=>{let d='';req.on('data',c=>d+=c);req.on('end',()=>{
  let b={};try{b=JSON.parse(d||'{}')}catch{}
@@ -9,17 +9,18 @@ const mock=http.createServer((req,res)=>{let d='';req.on('data',c=>d+=c);req.on(
  const reply=()=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:{content:'OK from '+b.model}}],usage:{prompt_tokens:3,completion_tokens:3,total_tokens:6}}))};
  if(b.model==='slow-1')setTimeout(reply,700);else if(b.model==='glacial-1')setTimeout(reply,2500);else reply();});});
 await new Promise(r=>mock.listen(0,'127.0.0.1',r));const mp=mock.address().port;
-fs.rmSync('/tmp/nika-test',{recursive:true,force:true});
-const env={...process.env,PORT:'18317',NIKA_DATA:'/tmp/nika-test'};
-const srv=spawn('node',['src/server.js'],{cwd:new URL('..',import.meta.url).pathname,env,stdio:'pipe'});
+const testData=path.join(os.tmpdir(),'nika-test');
+fs.rmSync(testData,{recursive:true,force:true});
+const env={...process.env,PORT:'18317',NIKA_DATA:testData};
+const srv=spawn(process.execPath,['src/server.js'],{cwd:path.join(path.dirname(fileURLToPath(import.meta.url)),'..'),env,stdio:'pipe'});
 await new Promise(r=>setTimeout(r,800));
-const B='http://127.0.0.1:18317';const token=fs.readFileSync('/tmp/nika-test/jael-ai-token.txt','utf8');
+const B='http://127.0.0.1:18317';const token=fs.readFileSync(path.join(testData,'jael-ai-token.txt'),'utf8');
 const j=async(p,o={})=>{const r=await fetch(B+p,o);return{r,j:await r.json().catch(()=>({}))}};
 const H={Authorization:'Bearer '+token,'Content-Type':'application/json'};
 ok('healthz',(await j('/healthz')).j.status==='ok');
 ok('capabilities per-client classification',(await j('/nika/v1/capabilities')).j.classification.per_client===true);
 ok('unauthorized 401',(await j('/v1/models')).r.status===401);
-let m=await j('/v1/models',{headers:H});ok('models virtual+empty msg',m.j.data.length>=3&&!!m.j.empty_message);
+let m=await j('/v1/models',{headers:H});ok('models virtual+empty msg',Array.isArray(m.j.data)&&!!m.j.empty_message);
 await j('/api/providers',{method:'POST',headers:H,body:JSON.stringify({id:'mock',name:'Mock',base_url:`http://127.0.0.1:${mp}/v1`,api_key:'test'})});
 let disc=await j('/api/discover',{method:'POST',headers:H,body:JSON.stringify({provider_id:'mock'})});
 ok('discover proposals',disc.j.proposals_added===1);
@@ -36,7 +37,7 @@ let conf=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.strin
 ok('confidential local only',conf.j.nika?.provider==='localmock');
 let paid=await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'paid/x',provider_id:'mock',capacity_class:'paid'})});
 let pc=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'paid/x',messages:[{role:'user',content:'hi'}],nika:{classification:'public'}})});
-ok('$0 ceiling maps paid name to free, never paid',pc.r.status===200&&pc.j.nika?.capacity_class!=='paid'&&pc.j.nika?.cost_usd===0);
+ok('$0 ceiling: exact paid never drawn/substituted',pc.r.status!==200&&pc.j.nika?.capacity_class!=='paid');
 let stream=await fetch(B+'/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'mock/mock-1',stream:true,messages:[{role:'user',content:'hi2'}],nika:{classification:'public'}})});
 const st=await stream.text();ok('SSE attribution events',st.includes('nika.attribution')&&st.includes('[DONE]'));
 let ov=await j('/api/overview');ok('ledger L1-L8',ov.j.ledger.lines.length===8);
@@ -72,18 +73,18 @@ ok('routing candidates scored',routing.j.candidates.length>=3);
 await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'mock/quota-1',provider_id:'mock',upstream_id:'mock-1',capacity_class:'free',quota_tokens:1})});
 await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'mock/quota-1',messages:[{role:'user',content:'q1 '+Date.now()}],nika:{classification:'public'}})});
 let q2=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'mock/quota-1',messages:[{role:'user',content:'q2 '+Date.now()}],nika:{classification:'public'}})});
-ok('quota exhausted model not drawn (maps to eligible)',q2.r.status===200&&q2.j.nika?.hub_model!=='mock/quota-1');
+ok('quota exhausted exact model not drawn/substituted',q2.j.nika?.hub_model!=='mock/quota-1');
 // expiry: past-expiry pool filtered; soon-expiry alert
 await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'mock/expired-1',provider_id:'mock',upstream_id:'mock-1',capacity_class:'limited_time_paid',quota_tokens:9999,expires_at:new Date(Date.now()-864e5).toISOString()})});
 let ex=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'mock/expired-1',messages:[{role:'user',content:'x'}],nika:{classification:'public'}})});
-ok('expired capacity not drawn (maps to eligible)',ex.r.status===200&&ex.j.nika?.hub_model!=='mock/expired-1');
+ok('expired exact capacity not drawn/substituted',ex.j.nika?.hub_model!=='mock/expired-1');
 await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'mock/soon-1',provider_id:'mock',upstream_id:'mock-1',capacity_class:'limited_time_paid',quota_tokens:9999,expires_at:new Date(Date.now()+864e5).toISOString()})});
 let al=await j('/api/alerts/check',{method:'POST'});ok('expiry alert created',al.j.alerts.some(a=>a.kind==='expiry'));
 // classification adversarial
 let adv=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'auto:free-first',messages:[{role:'user',content:'my api_key = sk-secretvalue123456'}],nika:{classification:'public'}})});
 ok('secret in body forces local',adv.j.nika?.provider==='localmock');
 let adv2=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'mock/mock-1',messages:[{role:'user',content:'hi'}],nika:{classification:'restricted'}})});
-ok('restricted served local-only',adv2.r.status===200&&adv2.j.nika?.provider==='localmock');
+ok('restricted exact external fail-closed, no substitute',adv2.r.status!==200&&adv2.j.nika?.provider!=='mock');
 let uv=await j('/v1/chat/completions',{method:'POST',headers:H,body:JSON.stringify({model:'auto:nope',messages:[{role:'user',content:'hi'}],nika:{classification:'public'}})});
 ok('unknown virtual rejected',uv.r.status===400);
 // surfaces
@@ -95,7 +96,7 @@ await j('/api/models',{method:'POST',headers:H,body:JSON.stringify({id:'mock/emb
 let emb=await j('/v1/embeddings',{method:'POST',headers:H,body:JSON.stringify({model:'mock/emb-1',input:'hello',nika:{classification:'public'}})});
 ok('embeddings upstream',emb.j.data[0].embedding.length===3&&emb.j.nika.provider==='mock');
 let emb2=await j('/v1/embeddings',{method:'POST',headers:H,body:JSON.stringify({model:'auto:free-first',input:'secret',nika:{classification:'confidential'}})});
-ok('embeddings confidential fail-closed, no fake local-hash',emb2.r.status===403&&emb2.j.error?.code==='local_only_unavailable'&&!emb2.j.data);
+ok('embeddings confidential fail-closed, no fake local-hash',emb2.r.status===403&&emb2.j.error?.code==='classification_blocked'&&!emb2.j.data);
 // fusion
 let fus=await j('/nika/v1/fusion',{method:'POST',headers:H,body:JSON.stringify({messages:[{role:'user',content:'fuse'}],nika:{classification:'public'}})});
 ok('fusion multi-model attribution',fus.j.nika?.fusion&&fus.j.nika.answers.length>=2);

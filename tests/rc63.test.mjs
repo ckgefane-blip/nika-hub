@@ -14,7 +14,7 @@ async function t(n, fn) { try { await fn(); pass++; console.log('PASS', n); }
   catch (e) { fail++; console.log('FAIL', n, '-', e.message); } }
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-await t('version rc63', () => assert.equal(JSON.parse(read('package.json')).version, '1.0.0-rc.63'));
+await t('version rc63', () => assert.equal(JSON.parse(read('package.json')).version, '1.0.0-rc.64'));
 await t('UI: reveal-once modal + copy + reload refresh', () => {
   const s = read('public/base44/gateway-api-live.js');
   assert.ok(s.includes('showTokenOnce') && s.includes('data-tok-copy'));
@@ -81,11 +81,12 @@ for (let i = 0; i < 60; i++) {
   try { const r = await fetch(`http://127.0.0.1:${hubPort}/healthz`); if (r.ok) break; } catch {}
   await new Promise(r => setTimeout(r, 250));
 }
-const page = await (await fetch(`http://127.0.0.1:${hubPort}/`)).text();
-const ctok = (page.match(/nika-console-token" content="([^"]+)"/) || [])[1] || '';
+const pageRes = await fetch(`http://127.0.0.1:${hubPort}/`);
+const page = await pageRes.text();
+const ccookie = (pageRes.headers.get('set-cookie') || '').split(';')[0];
 const api = async (p, body, method = 'POST') => {
   const r = await fetch(`http://127.0.0.1:${hubPort}` + p, { method,
-    headers: { 'Content-Type': 'application/json', 'x-nika-console-token': ctok },
+    headers: { 'Content-Type': 'application/json', Cookie: ccookie },
     body: body ? JSON.stringify(body) : undefined });
   const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {}
   return { status: r.status, j, text };

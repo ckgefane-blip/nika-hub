@@ -23,10 +23,10 @@
  document.documentElement.dataset.theme=t;
  document.documentElement.dataset.themeChoice=choice;
  document.documentElement.dataset.appVersion='1.0.0-rc.50';})();</script>
-<meta name="nika-console-token" content="__NIKA_CONSOLE_TOKEN__">
+
 <script>/* Admin auth: same-origin console token injected by the Hub server
    into this page only; sent as a custom header on /api/ calls (CSRF-safe). */
-(function(){if(typeof window==='undefined')return;var tok='__NIKA_CONSOLE_TOKEN__';window.__nikaConsoleToken=tok;window.addEventListener('unhandledrejection',function(e){try{if(window.toast)toast('Failed: '+((e.reason&&e.reason.message)||e.reason))}catch(_){}});
+(function(){if(typeof window==='undefined')return;var tok='';window.__nikaConsoleToken='';window.addEventListener('unhandledrejection',function(e){try{if(window.toast)toast('Failed: '+((e.reason&&e.reason.message)||e.reason))}catch(_){}});
  var raw=window.fetch.bind(window);
  window.fetch=async function(input,init){var isApi=false;try{
   var url=typeof input==='string'?input:(input&&input.url)||'';

@@ -53,7 +53,7 @@ function aboutPage(){
 }
 function loadQueue(){
  var el=document.getElementById('guideQueue'); if(!el) return;
- fetch('/api/routing/queue',{headers:{'x-nika-console-token':'__NIKA_CONSOLE_TOKEN__'}}).then(function(r){return r.json();}).then(function(d){
+ fetch('/api/routing/queue',{headers:{'x-nika-console-token':''}}).then(function(r){return r.json();}).then(function(d){
   var q=(d.hub2&&d.hub2.queue)||[];
   if(!q.length){el.innerHTML='No eligible Auto route right now. Approve provider terms and Add a model.';return;}
   el.innerHTML='<table class="tbl"><thead><tr><th>#</th><th>Model</th><th>Provider</th><th>Lane</th><th>Score</th><th>Terms</th></tr></thead><tbody>'+
@@ -85,7 +85,7 @@ document.addEventListener('click',function(e){
  else if(act==='guide-tour-exit'){e.preventDefault();tour=-1;showTour();}
  else if(act==='guide-queue'){e.preventDefault();loadQueue();}
  else if(act==='guide-brain'){e.preventDefault();
-   fetch('/api/brain/enabled',{method:'POST',headers:{'content-type':'application/json','x-nika-console-token':'__NIKA_CONSOLE_TOKEN__'},
+   fetch('/api/brain/enabled',{method:'POST',headers:{'content-type':'application/json','x-nika-console-token':''},
      body:JSON.stringify({enabled:t.dataset.enabled==='1'})}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);location.reload();}).catch(function(err){alert('Brain setting not saved: '+err.message);});}
 },true);
 window.__nikaGuide={page:page,aboutPage:aboutPage};

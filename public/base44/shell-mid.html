@@ -84,7 +84,8 @@
    +'<h2 style="margin:0 0 8px;font-size:18px">NIKA Hub did not finish loading</h2>'
    +'<p style="margin:0 0 12px;line-height:1.5">The Hub core is running, but this window did not render. Your data, keys and settings are safe. Press Reload; if it happens again, quit NIKA Hub from the system tray and start it again.</p>'
    +(errs.length?'<p style="margin:0 0 12px;color:#8a1f1f;word-break:break-word">'+errs.join(' | ').replace(/[<>&]/g,'')+'</p>':'')
-   +'<button onclick="location.reload()" style="padding:8px 18px;border:0;border-radius:8px;background:#0b6bcb;color:#fff;font:600 14px system-ui;cursor:pointer">Reload</button></div>';
+   +'<button id="nika-paint-reload" style="padding:8px 18px;border:0;border-radius:8px;background:#0b6bcb;color:#fff;font:600 14px system-ui;cursor:pointer">Reload</button></div>';
+  var rb=document.getElementById('nika-paint-reload');if(rb)rb.addEventListener('click',function(){location.reload();});
  }catch(_){}},5000);})();
 </script>
 

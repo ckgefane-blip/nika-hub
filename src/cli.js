@@ -11,10 +11,11 @@ else if(cmd==='restore'){
  if(!file||!pass){console.error('Usage: node src/cli.js restore <backup.enc> <passphrase>');process.exit(2);}
  const DATA=process.env.NIKA_DATA||path.join(__dirname,'..','data');
  const raw=fs.readFileSync(file);
- const key=crypto.scryptSync(pass,'nika-salt',32);
- const d=crypto.createDecipheriv('aes-256-gcm',key,raw.subarray(0,12));
- d.setAuthTag(raw.subarray(12,28));
- let plain;try{plain=Buffer.concat([d.update(raw.subarray(28)),d.final()]);}
+ const isV3=raw.length>48&&raw.subarray(0,4).toString('ascii')==='NKB3';
+ const key=crypto.scryptSync(pass,isV3?raw.subarray(4,20):'nika-salt',32);
+ const d=crypto.createDecipheriv('aes-256-gcm',key,isV3?raw.subarray(20,32):raw.subarray(0,12));
+ d.setAuthTag(isV3?raw.subarray(32,48):raw.subarray(12,28));
+ let plain;try{plain=Buffer.concat([d.update(raw.subarray(isV3?48:28)),d.final()]);}
  catch(e){console.error('Restore failed: wrong passphrase or corrupt backup file. Nothing was written.');process.exit(1);}
  let bundle=null;try{bundle=JSON.parse(plain.toString('utf8'))}catch(e){}
  const isV2=bundle&&bundle.format==='nika-backup'&&bundle.version===2;

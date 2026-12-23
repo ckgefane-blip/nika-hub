@@ -1,4 +1,4 @@
-# NIKA AI HUB — portable install (Wave 6)
+# NIKA Hub — portable install
 
 Honest status: unsigned portable build. The NSIS installer + Authenticode
 signing are still pending (no Wine/makensis on the build VM; the signing
@@ -33,7 +33,7 @@ warning — that is expected for this unsigned build, not a sign of damage.
    Do not close it while you use the Hub.
 5. Open the console: your browser should open http://127.0.0.1:8317 by
    itself. If it does not, open your browser and type that address exactly.
-   You should see the NIKA AI HUB console. (127.0.0.1 means "this PC" —
+   You should see the NIKA Hub console. (127.0.0.1 means "this PC" —
    the console is not on the internet and nobody else can reach it.)
 6. Find the Jael token: in the extracted folder, open the `data` folder
    (created on first run) and open `jael-ai-token.txt`. That one line is the

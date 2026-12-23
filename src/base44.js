@@ -332,10 +332,11 @@ function liveData(db, port, setting) {
       const manual = c.id === 'claude-desktop' || c.id === 'grok-build' || auto.via === 'manual' || auto.format === 'manual';
       const connected = !!(c.enabled && lastOk && auto.status !== 'disconnected');
       const failing = !!(cur && !lastOk && cur.status !== 'running');
+      const hasToken = !!(tokenAgg[c.id] && tokenAgg[c.id].n > 0);
       return {
         id: c.id, name: c.name, kind: c.kind || 'Client',
         state: connected ? 'connected' : 'detected',
-        status: connected ? 'connected' : failing ? 'configured_not_working' : (lr || auto.status === 'connected' ? 'configured_unverified' : auto.status || 'detected'),
+        status: connected ? 'connected' : failing ? 'configured_not_working' : ((lr || auto.status === 'connected' || (hasToken && manual)) ? 'configured_unverified' : auto.status === 'disconnected' ? 'disconnected' : 'detected'),
         gatewayVersion: bootCtx.version, gatewayBootAt: bootCtx.bootAt,
         lastRequest: lr ? { id: lr.id, at: lr.created_at, status: lr.status, requested: lr.requested_model,
           provider: lr.provider, model: lr.upstream_model, hubVersion: lr.hub_version || null,
@@ -834,9 +835,9 @@ function render(db, port, setting, consoleToken) {
     if (i > 0 && names[i].endsWith('.js') && names[i - 1].endsWith('.js')) html += BREAK + '\n';
     html += part + '\n';
   });
-  return html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="nika-console-token" content="__NIKA_CONSOLE_TOKEN__">')
+  return html
     .replaceAll('__LOGO_LIGHT__', 'data:image/png;base64,' + parts().logos.light)
     .replaceAll('__LOGO_DARK__', 'data:image/png;base64,' + parts().logos.dark)
-    .replaceAll('__NIKA_CONSOLE_TOKEN__', consoleToken);
+    .replaceAll('__NIKA_CONSOLE_TOKEN__', ''); // rc64: console auth is HttpOnly cookie, never renderer-visible
 }
 module.exports = { render, ORDER, liveData };

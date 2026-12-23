@@ -5,7 +5,7 @@
    added:false / staged:false throws instead of resolving. */
 window.NikaGateway = (function(){
   'use strict';
-  var TOKEN = '__NIKA_CONSOLE_TOKEN__';
+  var TOKEN = '';
   var LANGS = ['en','ru','yo','ar','fr','es','pt','de','hi','zh'];
   function fail(code,msg){ var e=new Error(msg||code); e.code=code; return e; }
   function checked(j){
@@ -413,7 +413,7 @@ window.NikaGateway = (function(){
       return p.id; });
   }
   function download(path,filename){
-    return fetch(path,{headers:{'x-nika-console-token':'__NIKA_CONSOLE_TOKEN__'}})
+    return fetch(path,{headers:{'x-nika-console-token':''}})
       .then(function(r){
         if(!r.ok) throw new Error('Export failed ('+r.status+')');
         return r.blob(); })

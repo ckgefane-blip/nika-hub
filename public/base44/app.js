@@ -1,3 +1,4 @@
+document.addEventListener('error',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('pmark-img')){var s=document.createElement('span');s.className='pmark-letter';s.textContent=t.getAttribute('data-fallback-letter')||'?';t.replaceWith(s);}},true);
 (function(){
 'use strict';
 
@@ -193,8 +194,7 @@ function providerRecord(id){
 function mark(id){
   var c = catalogOf(id);
   return '<span class="pmark" style="background:'+c.tint+';color:'+c.accent+'">'+
-    '<img class="pmark-img" src="/provider-logos/'+encodeURIComponent(id)+'.ico" alt="" '+
-    'onerror="this.outerHTML=\'<span class=&quot;pmark-letter&quot;>'+esc(c.name.charAt(0))+'</span>\'"></span>';
+    '<img class="pmark-img" data-fallback-letter="'+esc(c.name.charAt(0))+'" src="/provider-logos/'+encodeURIComponent(id)+'.ico" alt=""></span>';
 }
 function statusOf(p){
   if (state.health === 'offline') return 'unreachable';

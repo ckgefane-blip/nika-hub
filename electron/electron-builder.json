@@ -36,7 +36,9 @@
   },
   "asarUnpack": [
     "INSTALL.md",
-    "docs/**"
+    "docs/**",
+    "electron/icon.png",
+    "electron/icon.ico"
   ],
   "copyright": "Copyright (C) OTSI Ltd"
 }
