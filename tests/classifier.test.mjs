@@ -143,6 +143,29 @@ await t('explicit/unrecognised still fail closed', () => {
     .classification));
 });
 
+// ---- Short literal passwords: no minimum length -----------------------
+// A 1-2 character literal is a plausible credential, quoted or not.
+const SHORT_FIND = [
+  ['short password unquoted 1 char', 'password: ' + 'q'],
+  ['short password unquoted 2 chars', 'password: ' + 'q7'],
+  ['short password single-quoted 1 char', "password: '" + 'q' + "'"],
+  ['short password double-quoted 2 chars', 'password: "' + 'q7' + '"'],
+  ['short api_key JSON 1 char', '{"api_key":"' + 'q' + '"}'],
+  ['short password is-separator literal', 'password is ' + 'q7'],
+];
+for (const [name, text] of SHORT_FIND)
+  await t('must find: ' + name, () => {
+    const r = cls({ user: text });
+    assert.equal(r.classification, 'restricted',
+      JSON.stringify(r.findings));
+    assert.ok(r.findings.some(f => f.rule_id === 'secrets.labelled_value'));
+  });
+await t('no finding: prose guard, password is a requirement', () => {
+  const r = cls({ user: 'a password is a requirement for login' });
+  assert.equal(r.classification, 'internal', JSON.stringify(r.findings));
+  assert.equal(r.findings.length, 0);
+});
+
 // ---- Live: every inference endpoint, incl. history --------------------
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nika-cls-'));
 const data = path.join(tmp, 'data'); fs.mkdirSync(data, { recursive: true });
@@ -264,6 +287,11 @@ for (const endpoint of ['/v1/chat/completions', '/v1/messages',
       assert.equal(f.message_index, 0);
     });
 }
+await t('matched values absent from hub logs', () => {
+  assert.ok(!hubLog.includes(PW), 'hub log must not expose matched value');
+  assert.ok(!hubLog.includes('a@example.co.uk'),
+    'hub log must not expose matched email');
+});
 hub.kill(); upstream.close();
 console.log(`\n${pass} PASS, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

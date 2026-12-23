@@ -50,7 +50,7 @@ function labelledSecretCount(text){
  // unquoted or in single/double quotes, including JSON-like text.
  // Bare labels, type names, placeholders and code references do not
  // count; a plausible assignment value counts even when unsure.
- const re=/(?<![\w$.])\\?["']?(?:[A-Za-z][A-Za-z0-9]*_)?(api[_-]?key|password|passwd|access[_-]?token|auth[_-]?token|secret)\\?["']?\s*(?::|=|\bis\b)\s*/gi;
+ const re=/(?<![\w$.])\\?["']?(?:[A-Za-z][A-Za-z0-9]*_)?(api[_-]?key|password|passwd|access[_-]?token|auth[_-]?token|secret)\\?["']?\s*(:|=|\bis\b)\s*/gi;
  let n=0,m;
  while((m=re.exec(text))){
   const rest=text.slice(re.lastIndex);
@@ -65,7 +65,12 @@ function labelledSecretCount(text){
   if(!quoted&&(value.startsWith('{')||value.startsWith('[')))continue;
   if(isPlaceholderValue(value))continue;
   if(isCodeReference(value))continue;
-  if(value.length<3)continue;
+  // No minimum length: a 1-2 character literal is a plausible credential
+  // (quoted or unquoted) and counts. One narrow prose guard: the weak
+  // "is" separator followed by an article/function word is a sentence
+  // ("password is a requirement"), not an assignment.
+  if(!quoted&&/^is$/i.test(m[2])&&
+   /^(?:a|an|the|to|for|in|on|of|at|by|or|and|if|it|as)$/i.test(value))continue;
   n++;}
  return n;}
 const countRe=(text,re)=>(String(text).match(re)||[]).length;
