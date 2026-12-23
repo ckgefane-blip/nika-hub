@@ -70,9 +70,13 @@ function classificationFor(client,declared,text,headerVal){
   try{W5.setAgentProfile(db,client.client_id,{classification_default:'internal'});}catch{}}
  if(!dflt)dflt=client.client_id==='jael-ai'
   ?(setting('default_classification')||'internal'):'internal';
- return W5.raiseClassification(
-  C.effectiveClassification(declared||headerVal||dflt,text),
-  prof.classification_floor);}
+ const base=declared||headerVal||dflt;
+ // rc.57: object = separated request parts (system/developer/user/
+ // assistant/tool definitions/inputs/outputs); string = plain user text.
+ const cls=(text&&typeof text==='object')
+  ?C.classifyRequest(base,text).classification
+  :C.effectiveClassification(base,text);
+ return W5.raiseClassification(cls,prof.classification_floor);}
 function paidSpentUsd(){return db.prepare(
  // ALL positive cost counts toward the ceiling, incl. limited-time.
  "SELECT COALESCE(SUM(cost_usd),0)s FROM usage_ledger WHERE cost_usd>0").get().s;}
@@ -470,9 +474,11 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
    return send(res,200,rec.out,{'X-NIKA-Request-ID':rec.out.nika?.request_id||rid,'X-NIKA-Idempotent-Replay':'true','X-Routed-Via':rec.out.nika?.provider||''});}}
  const text=JSON.stringify(canon.messages);
  const agentProf=W5.agentProfiles(db)[client.client_id]||{};
- // PII scan covers the FULL payload: system, assistant, tool results, tools.
+ // rc.57 separate inspection: boilerplate parts (system/developer/tool
+ // definitions) raise only on genuine credential values; user/assistant
+ // content, tool inputs and tool outputs keep full detectors.
  const classification=classificationFor(client,b.nika?.classification||b.classification,
-  JSON.stringify({messages:canon.messages,tools:canon.tools}),req.headers['x-nika-classification']);
+  C.requestParts(canon),req.headers['x-nika-classification']);
  const budgetBlock=W5.budgetCheck(db,client);
  if(budgetBlock)return err(res,429,budgetBlock.code,budgetBlock.message,{request_id:rid,retryable:false});
  const profile=(b.model?.startsWith('auto:')||b.model==='claude-hub-auto')?aliasModel(b.model):client.profile;
@@ -831,7 +837,8 @@ route('POST','/v1/embeddings',async(req,res)=>{const c=requireScope(req,res,'inf
   return err(res,429,'quota_exhausted',String(lastErr.message),{request_id:rid,retryable:true,retry_after:ra,headers:{'Retry-After':String(ra)}});}
  return err(res,502,'provider_failure',String(lastErr?.message||'Embedding providers failed'),{request_id:rid,retryable:true});});
 route('POST','/nika/v1/fusion',async(req,res)=>{const c=requireScope(req,res,'inference');if(!c)return;const b=await body(req);
- try{const classification=classificationFor(c,b.nika?.classification||b.classification,JSON.stringify({messages:b.messages,input:b.input}),req.headers['x-nika-classification']);
+ try{const _canon=GW.canonRequest({messages:b.messages||(b.input?[{role:'user',content:typeof b.input==='string'?b.input:JSON.stringify(b.input)}]:[]),tools:b.tools},'chat');
+  const classification=classificationFor(c,b.nika?.classification||b.classification,C.requestParts(_canon),req.headers['x-nika-classification']);
   const out=await runFusion({...b,n:Math.min(4,b.n||3)},c,classification);
   const best=out.obj.result.answers[0];
   send(res,200,{id:'fusion-'+out.obj.nika.request_id,object:'chat.completion',model:'nika:fusion',

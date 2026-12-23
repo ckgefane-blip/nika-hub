@@ -12,7 +12,7 @@ const DETECTORS=[
  {kind:'pii',label:'PII (emails, phones, IDs)',max:20,level:'confidential',
   re:/[\w.+-]+@[\w-]+\.[\w.]+|account(?:\s*number)?\s*[:#]?\s*[0-9][0-9-]{4,}|(?:\+\d[\s-]?){10,14}\d|\b\d{3}[- ]\d{3,4}[- ]\d{4}\b/gi},
  {kind:'secrets',label:'Secrets (keys, tokens)',max:10,level:'restricted',
-  re:/-----BEGIN|api[_-]?key\s*[:=]|password\s*[:=]|bearer\s+[a-z0-9._-]{16,}|sk-[A-Za-z0-9_-]{16,}/gi},
+  re:/-----BEGIN|api[_-]?key[\"']?\s*[:=]|password[\"']?\s*[:=]|bearer\s+[a-z0-9._-]{16,}|sk-[A-Za-z0-9_-]{16,}/gi},
  {kind:'financial',label:'Financial terms',max:20,level:'confidential',
   re:/\b(invoice|salary|bank account|iban|credit card|payment due)\b/gi},
  {kind:'health',label:'Health information',max:20,level:'confidential',
@@ -33,6 +33,73 @@ function effectiveClassification(declared,bodyText=''){let c=normalizeClassifica
   if(CLASSES.indexOf(m.level)>CLASSES.indexOf(c))c=m.level;
  return c;}
 const localOnly=c=>c==='confidential'||c==='restricted';
+// --- rc.57: separate inspection by request part ---------------------------
+// System/developer instructions and tool definitions are client boilerplate:
+// ordinary words (email, password, payment) and schema property names such
+// as "password": {...} must NOT raise the class. Only a genuine credential
+// VALUE in those parts raises to restricted. User/assistant content, tool
+// inputs and tool outputs keep the full detectors above.
+const PLACEHOLDER_VALUES=new Set(['string','number','boolean','object','array','null','undefined','example','placeholder','redacted','required','optional','true','false','password','api_key','apikey','token','secret','your_api_key','your-api-key','your_password','changeme','none','n/a']);
+function credentialValuePresent(text=''){
+ const t=String(text||'');
+ if(/-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/.test(t))return true;
+ if(/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})/.test(t))return true;
+ if(/\bbearer\s+[A-Za-z0-9][A-Za-z0-9._-]{15,}/i.test(t))return true;
+ const re=/(?:api[_-]?key|password|passwd|secret|access[_-]?token|auth[_-]?token)\s*(?:[:=]|\bis\b)\s*["']?([^\s"',}\]<]{8,})/gi;
+ let m;while((m=re.exec(t))){
+  const v=m[1].replace(/["']+$/,'').toLowerCase();
+  if(PLACEHOLDER_VALUES.has(v))continue;
+  if(/^(?:x{3,}|\*{3,}|\.{3,}|<|your[-_]|example|placeholder|redacted)/.test(v))continue;
+  if(/^(?:string|number|boolean|object|array)$/.test(v))continue;
+  return true;}
+ return false;}
+const BOILERPLATE_PARTS=new Set(['system','developer','tool_definitions']);
+function partText(v){
+ if(v===null||v===undefined)return '';
+ if(typeof v==='string')return v;
+ if(Array.isArray(v))return v.map(partText).join('\n');
+ if(typeof v==='object'){
+  if(typeof v.text==='string')return v.text;
+  try{return JSON.stringify(v)}catch{return ''}}
+ return String(v);}
+function inspectParts(parts={}){
+ const findings=[];
+ for(const [part,value] of Object.entries(parts||{})){
+  const text=partText(value);if(!text)continue;
+  if(BOILERPLATE_PARTS.has(part)){
+   if(credentialValuePresent(text))
+    findings.push({part,kind:'secrets',level:'restricted'});
+   continue;}
+  for(const m of detectContent(text).matches)
+   findings.push({part,kind:m.kind,level:m.level});}
+ return findings;}
+function classifyRequest(declared,parts={}){
+ // Explicit declaration is a floor, never downgraded; unrecognised labels
+ // fail closed via normalizeClassification. Findings only raise.
+ let c=normalizeClassification(declared)||'confidential';
+ const findings=inspectParts(parts);
+ for(const f of findings)
+  if(CLASSES.indexOf(f.level)>CLASSES.indexOf(c))c=f.level;
+ return {classification:c,findings};}
+// Split a canonicalised request (gateway canonRequest output) into parts.
+function requestParts(canon={}){
+ const parts={system:[],developer:[],user:[],assistant:[],
+  tool_definitions:[],tool_inputs:[],tool_outputs:[]};
+ for(const m of canon.messages||[]){
+  if(!m)continue;
+  const role=String(m.role||'user').toLowerCase();
+  if(role==='system')parts.system.push(partText(m.content));
+  else if(role==='developer')parts.developer.push(partText(m.content));
+  else if(role==='tool'||role==='function')parts.tool_outputs.push(partText(m.content));
+  else if(role==='assistant'){
+   if(m.content)parts.assistant.push(partText(m.content));
+   for(const tc of m.tool_calls||[])
+    parts.tool_inputs.push(partText(tc.function?.arguments??tc.arguments??tc.input??''));
+   if(m.function_call)parts.tool_inputs.push(partText(m.function_call.arguments||''));}
+  else parts.user.push(partText(m.content));}
+ if(canon.tools&&canon.tools.length)parts.tool_definitions.push(partText(canon.tools));
+ return parts;}
+
 async function ssrfCheck(url,allowLocal=false){let u;try{u=new URL(url)}catch{throw new Error('invalid_url')}
  if(!['http:','https:'].includes(u.protocol))throw new Error('ssrf_blocked');
  const host=u.hostname;const priv=/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1|localhost$)/.test(host);
@@ -87,7 +154,7 @@ function scoreModel(m,profile,nowMs=Date.now()){let s=(m.quality||50)*0.4+(m.spe
  if(m.expires_at){const days=(Date.parse(m.expires_at)-nowMs)/864e5;if(days<7)s+=20;if(days<2)s+=20;}
  return s;}
 function compress(text){return text.replace(/\s+/g,' ').trim();}
-module.exports={vaultKey,enc,dec,hash,CLASSES,normalizeClassification,effectiveClassification,detectContent,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
+module.exports={vaultKey,enc,dec,hash,CLASSES,normalizeClassification,effectiveClassification,detectContent,credentialValuePresent,inspectParts,classifyRequest,requestParts,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
 // --- Wave 2: bandit (persisted), compression, expiry ---
 function banditStats(db){try{return JSON.parse(db.prepare("SELECT v FROM settings WHERE k='bandit_stats'").get()?.v||'{}')}catch{return{}}}
 function banditUpdate(db,modelId,ok,latencyMs){const s=banditStats(db);const m=s[modelId]||{a:1,b:1,n:0,lat:0};

@@ -13,15 +13,16 @@ const res = NtExecutableResource.from(exeObj);
 const iconFile = Data.IconFile.from(fs.readFileSync(ico));
 Resource.IconGroupEntry.replaceIconsForResource(res.entries, 1, 1033, iconFile.icons.map(i => i.data));
 // Version info: CompanyName/ProductName = OTSI Ltd / NIKA AI HUB
-const version = '1.0.0-rc.37';
+const version = JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
+const rcNum = parseInt((version.match(/rc\.(\d+)/)||[])[1]||'0',10);
 let vi = Resource.VersionInfo.fromEntries(res.entries)[0];
 if (!vi) { vi = Resource.VersionInfo.createEmpty(); vi.outputToResourceEntries(res.entries); }
-vi.setFileVersion(1, 0, 0, 37); vi.setProductVersion(1, 0, 0, 37);
+vi.setFileVersion(1, 0, 0, rcNum); vi.setProductVersion(1, 0, 0, rcNum);
 vi.setStringValues({ lang: 1033, codepage: 1200 }, {
-  CompanyName: 'OTSI Ltd', ProductName: 'NIKA AI HUB',
-  FileDescription: 'NIKA AI HUB - private gateway for JAEL AI',
+  CompanyName: 'OTSI Ltd', ProductName: 'NIKA Hub',
+  FileDescription: 'NIKA Hub - private gateway for Jael',
   LegalCopyright: 'Copyright (C) OTSI Ltd',
-  OriginalFilename: 'NIKA AI HUB.exe', InternalName: 'NIKA AI HUB',
+  OriginalFilename: 'NIKA AI HUB.exe', InternalName: 'NIKA Hub',
   ProductVersion: version, FileVersion: version });
 vi.outputToResourceEntries(res.entries);
 res.outputResource(exeObj);
