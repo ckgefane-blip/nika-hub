@@ -216,7 +216,7 @@
   }
   function ledgerRows(){
     var f = ledgerFactor();
-    return ext().ledger.map(function(r){
+    return ext().ledger.filter(function(r){ return r.delivered>0||r.remaining>0||r.paid>0; }).map(function(r){
       return {
         provider:r.provider,
         delivered:r.delivered * f,
@@ -297,8 +297,10 @@
       if(c.token)acts.push('<button class="btn btn-xs" data-act="client-token-rotate" data-id="'+esc(c.id)+'">Rotate token</button>');
       acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
       acts.push('<button class="btn btn-xs btn-danger" data-act="client-disconnect" data-id="'+esc(c.id)+'">Disconnect</button>');
+    } else if (c.lifecycle==='not_detected') {
+      acts.push('<button class="btn btn-xs" data-act="client-setup" data-id="'+esc(c.id)+'">Setup steps</button>');
     } else {
-      if(c.lifecycle!=='not_detected')acts.push('<button class="btn btn-xs btn-primary" data-act="client-configure" data-id="'+esc(c.id)+'">Configure</button>');
+      acts.push('<button class="btn btn-xs btn-primary" data-act="client-configure" data-id="'+esc(c.id)+'">Configure</button>');
       acts.push('<button class="btn btn-xs" data-act="client-test" data-id="'+esc(c.id)+'"'+(busy?' disabled':'')+'>'+(busy?'Testing…':'Test')+'</button>');
       if(c.lastRequest)acts.push('<button class="btn btn-xs" data-act="client-refresh-status" data-id="'+esc(c.id)+'">Refresh status</button>');
       acts.push('<button class="btn btn-xs" data-act="client-copy" data-id="'+esc(c.id)+'">Copy endpoint</button>');
@@ -325,7 +327,10 @@
     if (!sync()) return '';
     var e = ext();
     var connected = e.clients.filter(function(c){ return c.lifecycle === 'connected'; });
-    var detected = e.clients.filter(function(c){ return c.lifecycle !== 'connected'; });
+    var order = {detected_not_configured:0,configuration_pending:1,configured_not_verified:2,configuration_error:3,disconnected:4,not_detected:5};
+    var detected = e.clients.filter(function(c){ return c.lifecycle !== 'connected'; })
+      .sort(function(a,b){ return (order[a.lifecycle]??9)-(order[b.lifecycle]??9); });
+    var found = detected.filter(function(c){ return c.lifecycle !== 'not_detected'; }).length;
     var conn = connected.length
       ? connected.map(clientRow).join('')
       : emptyBlock('plug','No agents connected yet','Detected agents appear below. Configure one individually; Connected only after a successful real request.');
@@ -337,11 +342,11 @@
       '<div class="banner" style="background:var(--surface-2);border-color:var(--line);color:var(--muted)">'+icon('info',16)+
         '<div>Agents are auto-detected, not auto-connected. Detected — not configured means Hub has not registered, tokenised, or touched it. Each detected agent has its own Configure preview + confirmation. Connected — verified by successful real request only; registration, token, config, or discovery alone is never Connected.</div></div>'+
       '<div class="card" style="margin-bottom:18px">'+
-        '<div class="card-head"><div><div class="card-title">Connected</div><div class="card-sub">'+connected.length+' client'+(connected.length===1?'':'s')+' with a token</div></div><span class="chip">Live data</span></div>'+
+        '<div class="card-head"><div><div class="card-title">Connected</div><div class="card-sub">'+connected.length+' client'+(connected.length===1?'':'s')+' verified by a successful real request</div></div><span class="chip">Live data</span></div>'+
         conn+'</div>'+
       '<div class="card">'+
         '<div class="card-head"><div><div class="card-title">Detected</div><div class="card-sub">Seen here, not connected yet</div></div>'+
-          '<span class="chip">'+detected.length+' found</span></div>'+
+          '<span class="chip">'+found+' detected · '+detected.length+' supported</span></div>'+
         det+'</div>';
   }
 

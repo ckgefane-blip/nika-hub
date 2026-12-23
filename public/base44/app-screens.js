@@ -472,8 +472,8 @@
     var clientRows = clients.length ? clients.map(function(c){
       return '<div class="kv"><span><span class="kv-v">'+esc(c.name)+'</span>'+
         '<span class="hint" style="display:block">'+esc(c.kind)+' · '+esc(c.endpoint)+'</span></span>'+
-        '<span class="pill '+(c.state === 'connected' ? 'pill-ok' : 'pill-mute')+'"><span class="d"></span>'+
-        (c.state === 'connected' ? 'Connected' : 'Detected')+'</span></div>';
+        '<span class="pill '+(c.lifecycle === 'connected' ? 'pill-ok' : c.lifecycle === 'configuration_error' ? 'pill-err' : 'pill-mute')+'"><span class="d"></span>'+
+        esc(c.lifecycleLabel || c.lifecycle || 'Detected — not configured')+'</span></div>';
     }).join('') : '<div class="empty" style="padding:24px 12px"><div class="empty-t">No clients yet</div></div>';
 
     return pageHead('Access & budgets','Who may spend, and how much.',

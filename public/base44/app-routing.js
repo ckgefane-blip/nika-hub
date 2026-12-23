@@ -360,12 +360,12 @@
               '</select></div></div></div>'+
         '<div class="card"><div class="card-head"><div><div class="card-title">Fallback chain</div><div class="card-sub">Ordered targets for this workspace</div></div></div>'+
           '<div class="card-body" style="padding-top:14px">'+
-            ['llama-3.3-70b-versatile','gpt-5-mini','gemini-2.5-flash'].map(function(m,i){
+            (state.models.length ? state.models.slice(0,3).map(function(m){return m.name;}) : []).map(function(m,i){
               return '<div class="kv"><span class="kv-k" style="display:flex;align-items:center;gap:8px">'+
                 '<span class="chip" style="width:22px;justify-content:center;padding:0">'+(i+1)+'</span><span class="mname">'+m+'</span></span>'+
                 '<span class="pill pill-mute">'+(i===0?'primary':'fallback '+(i+1))+'</span></div>';
             }).join('')+
-            '<p class="muted" style="font-size:11.5px;margin-top:12px">Live fallbacks — chains you saved are used when a model fails.</p>'+
+            (state.models.length ? '<p class="muted" style="font-size:11.5px;margin-top:12px">Live fallbacks — chains you saved are used when a model fails.</p>' : '<p class="muted" style="font-size:11.5px;margin-top:12px">No approved models yet — connect a provider and Add a model; nothing is added automatically.</p>')+
           '</div></div></div>'+
       '<div class="section-label">Advanced routing <span class="chip" style="text-transform:none;letter-spacing:0">Live</span></div>'+
       '<div class="rt-banner">'+icon('info',15)+'<span><b>Live controls.</b> These settings are saved in the Hub and used for real routing.</span></div>'+

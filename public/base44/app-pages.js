@@ -62,16 +62,19 @@
       return '<div class="bar-col"><span class="bar-tip">'+i+':00 · '+num(v)+' requests</span><i style="height:'+h+'%"></i></div>';
     }).join('');
     var xlabels = state.series.map(function(v,i){ return '<span>'+(i%4===0 ? (i<10?'0'+i:i)+':00' : '')+'</span>'; }).join('');
-    var healthRows = state.providers.map(function(p){
+    var healthProviders = state.providers.filter(function(p){return p.configured;});
+    var healthRows = healthProviders.length ? healthProviders.map(function(p){
       var st = statusOf(p), c = catalogOf(p.id);
       var pill = st==='connected' ? '<span class="pill pill-ok"><span class="d"></span>OK</span>'
         : st==='rate_limited' ? '<span class="pill pill-warn"><span class="d"></span>429</span>'
-        : st==='not_verified' ? '<span class="pill pill-mute"><span class="d"></span>Not verified</span>'
-        : '<span class="pill pill-err"><span class="d"></span>Failed</span>';
+        : st==='not_verified'||st==='connection_pending' ? '<span class="pill pill-mute"><span class="d"></span>Not verified</span>'
+        : st==='disconnected' ? '<span class="pill pill-mute"><span class="d"></span>Disconnected</span>'
+        : st==='detected'||st==='not_connected' ? '<span class="pill pill-mute"><span class="d"></span>Not connected</span>'
+        : '<span class="pill pill-err"><span class="d"></span>Connection error</span>';
       return '<div class="hrow"><span class="pdot" style="background:'+c.accent+'"></span>'+
         '<span class="hrow-name">'+esc(c.name)+'</span>'+
         '<span class="hrow-lat">'+(p.latency==null?'Unknown':num(p.latency)+' ms')+'</span>'+pill+'</div>';
-    }).join('');
+    }).join('') : '<div class="hrow"><span class="hrow-name" style="color:var(--muted)">No provider connected yet.</span></div>';
     var recent = state.activity.slice(0,5).map(function(a){
       var st = a.status < 300 ? 'pill-ok' : (a.status < 500 ? 'pill-warn' : 'pill-err');
       var alias = a.requested && a.requested !== a.model;
@@ -97,7 +100,7 @@
         '<div class="card"><div class="card-head"><div><div class="card-title">Requests</div><div class="card-sub">'+rangeLabel()+' · hourly</div></div>'+
           '<span class="chip">'+icon('clock',13)+'Live data</span></div>'+
           '<div class="card-body"><div class="chart"><div class="chart-grid"><i></i><i></i><i></i><i></i></div>'+bars+'</div><div class="xaxis">'+xlabels+'</div></div></div>'+
-        '<div class="card"><div class="card-head"><div><div class="card-title">Provider health</div><div class="card-sub">'+connectedCount()+' of '+state.providers.length+' connected · '+state.providers.filter(function(p){return p.status==='connected';}).length+' healthy</div></div>'+
+        '<div class="card"><div class="card-head"><div><div class="card-title">Provider health</div><div class="card-sub">'+connectedCount()+' of '+healthProviders.length+' configured connected · '+state.providers.filter(function(p){return p.status==='connected';}).length+' healthy</div></div>'+
           (limited ? '<span class="pill pill-warn"><span class="d"></span>'+limited+' limited</span>' : '')+'</div>'+
           '<div class="card-body" style="padding-top:6px">'+healthRows+'</div></div>'+
       '</div>'+
@@ -243,9 +246,10 @@
       '<div class="pfoot">'+foot+'</div></article>';
   }
   function pageProviders(){
-    var list = ui.providerFilter === 'limited'
+    var rank = function(p){ return p.configured ? 0 : (catalogOf(p.id).capacityClass==='free'||/^free/i.test(catalogOf(p.id).subtitle||'') ? 1 : 2); };
+    var list = (ui.providerFilter === 'limited'
       ? state.providers.filter(function(p){ return statusOf(p) === 'rate_limited'; })
-      : state.providers;
+      : state.providers.slice()).sort(function(a,b){ return rank(a)-rank(b); });
     var limited = limitedCount();
     return pageHead('Providers','Connect once. Put every model within reach.',
         '<button class="btn" data-act="refresh-providers"'+(ui.refreshing?' disabled':'')+'>'+icon('refresh',16, ui.refreshing?'spin':'')+(ui.refreshing?'Refreshing…':'Refresh status')+'</button>'+
@@ -466,9 +470,10 @@
   }
   function pageSettings(){
     var s = state.settings;
-    var provOpts = state.providers.map(function(p){
+    var configuredProviders = state.providers.filter(function(p){ return p.configured; });
+    var provOpts = configuredProviders.length ? configuredProviders.map(function(p){
       return '<option value="'+p.id+'"'+(s.defaultProvider===p.id?' selected':'')+'>'+esc(catalogOf(p.id).name)+'</option>';
-    }).join('');
+    }).join('') : '<option value="" selected>No provider connected yet</option>';
     var modelOpts = state.models.map(function(m){
       return '<option value="'+esc(m.name)+'"'+(s.defaultModel===m.name?' selected':'')+'>'+esc(m.name)+'</option>';
     }).join('');
