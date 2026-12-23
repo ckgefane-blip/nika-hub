@@ -54,6 +54,7 @@ function costUsd(model,tokensIn,tokensOut){
 // Shared provider auth: Anthropic x-api-key (+version), fal Key, Yandex
 // Api-Key, everyone else (incl. Cloudflare) Bearer.
 function providerAuthHeaders(providerId,secret){
+ secret=String(secret||'').trim().replace(/^["']|["']$/g,'').trim();
  if(!secret)return{};
  if(providerId==='anthropic')return{'x-api-key':secret,'anthropic-version':'2023-06-01',Authorization:'Bearer '+secret};
  if(providerId==='fal')return{Authorization:'Key '+secret};

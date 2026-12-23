@@ -44,23 +44,45 @@ const scopesOf=row=>String(row?.scopes||'').split(',').map(s=>s.trim()).filter(B
 const hasScope=(row,...want)=>{const s=scopesOf(row);
  return s.includes('admin')||want.some(w=>s.includes(w));};
 const send=(res,code,obj,headers={})=>{res.writeHead(code,{'Content-Type':'application/json',...W5.HEADERS,...headers});res.end(JSON.stringify(obj));};
-const err=(res,code,ecode,msg,extra={})=>send(res,code,{error:{code:ecode,message:msg,request_id:extra.request_id||null,retryable:!!extra.retryable,retry_after:extra.retry_after||null,...(extra.eligibility?{eligibility:extra.eligibility}:{})}},extra.headers||{});
+const err=(res,code,ecode,msg,extra={})=>send(res,code,{error:{code:ecode,message:msg,request_id:extra.request_id||null,retryable:!!extra.retryable,retry_after:extra.retry_after||null,...(extra.eligibility?{eligibility:extra.eligibility}:{}),...(extra.attempts?{attempts:extra.attempts}:{}),...(extra.auth_diag?{auth_diag:extra.auth_diag}:{})}},extra.headers||{});
+function authCandidates(req){
+ const cand=[];
+ const az=String(req.headers.authorization||'').trim();
+ if(az)cand.push({via:'authorization',token:az.replace(/^Bearer\s+/i,'').trim().replace(/^["']|["']$/g,'').trim()});
+ const xk=String(req.headers['x-api-key']||'').trim();
+ if(xk)cand.push({via:'x-api-key',token:xk.replace(/^Bearer\s+/i,'').trim().replace(/^["']|["']$/g,'').trim()});
+ return cand.filter(c=>c.token);}
 function auth(req){
  // Documented token formats, both accepted: Authorization: Bearer <token>
  // and x-api-key: <token> (Claude Desktop Gateway uses Bearer; Anthropic
  // clients may send x-api-key). Try EVERY candidate header — a stale or
  // placeholder Authorization must not shadow a valid x-api-key, and
  // surrounding whitespace/quotes from copy-paste are trimmed.
- const cand=[];
- const az=String(req.headers.authorization||'').trim();
- if(az)cand.push(az.replace(/^Bearer\s+/i,'').trim());
- const xk=String(req.headers['x-api-key']||'').trim();
- if(xk)cand.push(xk.replace(/^Bearer\s+/i,'').trim());
- for(const raw of cand){
-  const t=raw.replace(/^["']|["']$/g,'').trim();if(!t)continue;
+ for(const {token:t} of authCandidates(req)){
   const row=db.prepare('SELECT ct.*,c.name client_name,c.kind client_kind,c.profile,c.budget_usd FROM client_tokens ct JOIN clients c ON c.id=ct.client_id WHERE ct.token_hash=? AND ct.revoked=0 AND c.enabled=1').get(C.hash(t));
   if(row){db.prepare('UPDATE clients SET last_seen=? WHERE id=?').run(now(),row.client_id);try{db.prepare('UPDATE client_tokens SET last_used_at=? WHERE id=?').run(now(),row.id)}catch{}return row;}}
  return null;}
+/* rc.61: a 401 to Claude Desktop reads as "Credentials rejected — your
+   model provider rejected your API key", which blames the provider when
+   the rejected credential is usually the HUB token in Claude's Setup
+   (stale after Create token rotation, wrong paste, missing). Diagnose
+   exactly which, audit it (never the token), and say so in the error. */
+function authDiagnosis(req){
+ const cand=authCandidates(req);
+ const presented=cand.map(c=>c.via);
+ if(!cand.length)return {reason:'missing_token',client_id:null,presented,
+  message:'NIKA Hub rejected this request: no Hub token was sent. In Claude Desktop Setup, paste the token from NIKA Hub → Clients → Claude Desktop → Create token → Copy token as the Gateway API key (Bearer). This is the Hub token, not a provider key.'};
+ for(const {token:t} of cand){
+  const row=db.prepare('SELECT ct.client_id,ct.revoked,c.enabled,c.name FROM client_tokens ct JOIN clients c ON c.id=ct.client_id WHERE ct.token_hash=?').get(C.hash(t));
+  if(row&&row.revoked)return {reason:'revoked_token',client_id:row.client_id,presented,
+   message:'NIKA Hub rejected this request: the Hub token in this app was revoked/rotated (Create token replaces the old one immediately). Copy the current token from NIKA Hub → Clients → '+(row.name||row.client_id)+' → Create token → Copy token and paste it in Setup. Your provider keys were not used.'};
+  if(row&&!row.enabled)return {reason:'client_disabled',client_id:row.client_id,presented,
+   message:'NIKA Hub rejected this request: client '+(row.name||row.client_id)+' is disabled in NIKA Hub → Clients. Enable it, then retry. Your provider keys were not used.'};}
+ const looksHub=cand.some(c=>/^nika_/.test(c.token));
+ return {reason:looksHub?'unknown_token':'not_a_hub_token',client_id:null,presented,
+  message:looksHub
+   ?'NIKA Hub rejected this request: this Hub token is not recognised (wrong paste, old install, or another Hub). Re-copy it from NIKA Hub → Clients → Claude Desktop → Create token → Copy token. Your provider keys were not used.'
+   :'NIKA Hub rejected this request: the key sent is not a NIKA Hub token (Hub tokens start with nika_). Paste the token from NIKA Hub → Clients → Claude Desktop → Create token → Copy token — never a provider key.'};}
 const body=req=>new Promise(r=>{let d='';let tooBig=false;req.on('data',c=>{d+=c;if(d.length>32e6){tooBig=true;d='';}});req.on('end',()=>{if(tooBig)return r({_too_large:true});try{r(JSON.parse(d||'{}'))}catch{r({})}});});
 const setting=k=>db.prepare('SELECT v FROM settings WHERE k=?').get(k)?.v;
 // Classification: explicit declaration wins; per-client default next;
@@ -595,7 +617,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
    leases=rv.leases;}
   const keys=keysForModel(m);let lastKeyErr=null;
   if(!keys.length&&GW.effectiveClass(m)!=='local'&&db.prepare('SELECT COUNT(*)c FROM provider_keys WHERE provider_id=?').get(m.provider_id).c>0)
-   throw Object.assign(new Error('No usable key for '+m.provider_id+' right now (cooled or disabled) — skipped, no unauthenticated call sent'),{status:429,code:'no_usable_key',retryable:true,retry_after:60});
+   throw Object.assign(new Error('No usable key for '+m.provider_id+' right now (cooled or disabled) — skipped, no unauthenticated call sent'),{status:503,code:'no_usable_key',retryable:true,auth_error:true,retry_after:60});
   for(let ki=0;ki<Math.max(1,keys.length);ki++){
   try{const j=await upstreamCall(m,messages,{temperature:b.temperature,
    max_tokens:b.max_tokens||b.max_output_tokens,tools:canon.tools,
@@ -667,10 +689,21 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
  }else{
   const budgetMs=b.nika?.retry_budget_ms??(+setting('retry_budget_ms')||45000);
   const maxAttempts=Math.min(pool.length,b.nika?.max_attempts??(+setting('max_attempts')||20),routerMode==='new'?HUB2.R2.MAX_ATTEMPTS:99);
-  for(let i=0;i<maxAttempts;i++){
+  /* rc.61: a provider whose key was just rejected (401/403) or has no
+     usable key must not burn the whole attempt budget with its sibling
+     models — that left other healthy providers untried and surfaced as
+     a credentials failure. Auth failures skip the provider for this
+     request and do not count against maxAttempts. */
+  const authDeadProviders=new Set();let nonAuthAttempts=0;
+  for(let i=0;i<pool.length;i++){
+   if(authDeadProviders.has(pool[i].provider_id))continue;
+   if(nonAuthAttempts>=maxAttempts)break;
    if(i>0&&Date.now()-started>budgetMs){lastErr=Object.assign(new Error('retry_budget_exceeded'),{code:'retry_budget_exceeded'});break;}
    try{result=await attempt(pool[i]);fallback=i>0;break;}
-   catch(e){lastErr=e;if(clientGone)break;if(!e.retryable&&e.code!=='provider_not_configured'&&e.name!=='AbortError')break;}}
+   catch(e){lastErr=e;if(clientGone)break;
+    if(e.auth_error||e.code==='no_usable_key')authDeadProviders.add(pool[i].provider_id);
+    else nonAuthAttempts++;
+    if(!e.retryable&&e.code!=='provider_not_configured'&&e.name!=='AbortError')break;}}
  }
  if(clientGone){releasePaid(reservation.id);db.prepare("UPDATE requests SET status='cancelled' WHERE id=?").run(rid);if(!res.writableEnded)res.end();return;}
  // Record the routing switch when failover landed on the next queued model,
@@ -690,10 +723,17 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   const recent=db.prepare("SELECT COUNT(*)c FROM health_events WHERE kind='failure' AND at>?").get(new Date(Date.now()-300000).toISOString()).c;
   if(recent>=5)db.prepare("INSERT OR REPLACE INTO settings VALUES('degraded_mode','1')").run();
   releasePaid(reservation.id);
-  if(lastErr?.status===429){const ra=Math.max(1,+lastErr.retry_after||60);
+  const trail=failedAttempts.map(f=>({provider:f.provider,model_id:f.model_id,status:f.status,error:f.error}));
+  const authFails=failedAttempts.filter(f=>f.status===401||f.status===403);
+  if(failedAttempts.length&&authFails.length===failedAttempts.length){
+   const provs=[...new Set(authFails.map(f=>f.provider))].join(', ');
+   return err(res,502,'provider_auth_failed',
+    'NIKA Hub accepted your Hub token, but provider authentication failed for: '+provs+'. Check that provider key in NIKA Hub → Providers → Manage → Test connection. Attempts: '+trail.map(f=>f.provider+' '+(f.status||'err')).join(', '),
+    {request_id:rid,retryable:true,attempts:trail});}
+  if(lastErr?.status===429&&failedAttempts.some(f=>f.status===429)){const ra=Math.max(1,+lastErr.retry_after||60);
    return err(res,429,'quota_exhausted',String(lastErr.message||'Rate limited by provider'),
-    {request_id:rid,retryable:true,retry_after:ra,headers:{'Retry-After':String(ra)}});}
-  return err(res,502,'provider_failure',String(lastErr?.message||'All eligible models failed'),{request_id:rid,retryable:true});}
+    {request_id:rid,retryable:true,retry_after:ra,attempts:trail,headers:{'Retry-After':String(ra)}});}
+  return err(res,502,'provider_failure',String(lastErr?.message||'All eligible models failed'),{request_id:rid,retryable:true,attempts:trail});}
  const {m,j}=result;const norm=GW.normalizeResult(j);
  // Truthful fallback: a specific requested chat name answered by a
  // different (mapped auto) model is fallback even on the first attempt.
@@ -778,7 +818,12 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
 const routes=[];
 function route(method,pat,fn){routes.push({method,pat,fn});}
 function requireScope(req,res,...want){const c=auth(req);
- if(!c){err(res,401,'unauthorized','Authentication failed: send the Hub token as Authorization: Bearer <token> or x-api-key: <token>. If this token was just created in Hub, check the endpoint port is the live one shown in Settings and re-copy the token.');return null;}
+ if(!c){const diag=authDiagnosis(req);
+  try{audit('system','auth.rejected',diag.client_id||'unknown',
+   JSON.stringify({path:String(req.url||'').split('?')[0],reason:diag.reason,presented:diag.presented,version:APP_VERSION,boot_id:BOOT_ID}));}catch{}
+  if(String(req.url||'').startsWith('/v1/messages'))
+   return send(res,401,{type:'error',error:{type:'authentication_error',code:'unauthorized',message:diag.message,auth_diag:{reason:diag.reason,client_id:diag.client_id,presented:diag.presented}}})&&null;
+  err(res,401,'unauthorized',diag.message,{auth_diag:{reason:diag.reason,client_id:diag.client_id,presented:diag.presented}});return null;}
  if(!hasScope(c,...want)){err(res,403,'insufficient_scope',
   'Token scope does not allow this (needs '+want.join(' or ')+')');return null;}
  return c;}
@@ -2028,7 +2073,7 @@ function insertKey(providerId,b,kid){
  const idv=kid||id();
  db.prepare(`INSERT INTO provider_keys(id,provider_id,label,secret_enc,capacity_class,balance,expires_at,enabled,created_at,model_scope,group_label)
   VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(idv,providerId,b.label||'main',
-  C.enc(vkey,b.api_key),b.capacity_class||'free',
+  C.enc(vkey,String(b.api_key).trim()),b.capacity_class||'free',
   b.balance===undefined||b.balance===null||b.balance===''?null:+b.balance,
   b.expires_at||null,b.enabled===false||b.enabled===0?0:1,now(),
   JSON.stringify(P567.cleanScope(b.model_scope)),b.group_label||null);

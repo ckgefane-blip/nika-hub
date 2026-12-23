@@ -27,5 +27,5 @@ t('claude ordinary+tools internal',()=>{
 t('findings trace names part/kind only',()=>{
  const r=C.classifyRequest('internal',{user:'contact awore@example.com'});
  assert.deepEqual(Object.keys(r.findings[0]).sort(),['kind','level','part']);});
-t('version rc58',()=>assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8')).version,'1.0.0-rc.60'));
+t('version rc58',()=>assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8')).version,'1.0.0-rc.61'));
 console.log(`\n${pass} PASS, ${fail} FAIL`);process.exit(fail?1:0);
