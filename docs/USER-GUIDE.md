@@ -1,4 +1,4 @@
-# NIKA AI HUB — User Guide
+# NIKA Hub — User Guide
 
 Private gateway for Jael. Free first, $0 paid ceiling by default,
 confidential work stays local. Your provider keys are entered **by you, in
@@ -7,11 +7,11 @@ never sent in chat, never shown again after entry.
 
 ## Start the Hub
 
-1. Windows: run `NIKA-AI-HUB-Setup-1.0.0-rc.51.exe` (Publisher: OTSI Ltd).
+1. Windows: run `NIKA-AI-HUB-Setup-1.0.0-rc.64.exe` (Publisher: OTSI Ltd).
    It installs per-user, creates Desktop/Start Menu shortcuts, and registers
    in Windows **Installed apps** with an uninstaller. Your data is preserved
    on upgrade and on uninstall.
-2. Launch **NIKA AI HUB** — it opens as an App in its own window.
+2. Launch **NIKA Hub** — it opens as an App in its own window.
 3. Adding models is one straight flow on **Providers & Keys**: select a
    provider, paste your key, click **Connect & show models**, and the model
    list rolls out on the same page — Add recommended / Add selected there.
@@ -73,9 +73,7 @@ stated on their official pages at last check. One account per provider.
 - **Jael** — Jael is client #1. Its dropdown shows your approved
   models grouped Free / Trial / Paid / Local, plus `auto:free-first`,
   `auto:best`, `auto:private`.
-- **Classification** — default is *confidential* (local models only,
-  fail-closed). Choose *public* only for work that may go to free cloud
-  providers. The Hub enforces this even if a client asks otherwise.
+- **Classification** — default is *internal* for external clients (and your configured default for Jael; *confidential*/*restricted* stay local-only, fail-closed). Choose *public* only for work that may go to unapproved free cloud providers. The Hub enforces this even if a client asks otherwise.
 - **Paid ceiling** — $0 by default: paid models cannot be drawn, ever,
   silently. Raise it deliberately in Settings only if you decide to pay.
 - **Quality Lab** — run eval suites against your approved models; scores

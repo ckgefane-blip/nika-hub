@@ -1,6 +1,6 @@
-# NIKA AI HUB
-Private gateway for JAEL AI. Zero-dependency Node >=24 (node:sqlite).
-Run: `npm start` → http://127.0.0.1:8317 · JAEL AI token: data/jael-ai-token.txt
+# NIKA Hub
+Private gateway for Jael. Zero-dependency Node >=24 (node:sqlite).
+Run: `npm start` → http://127.0.0.1:8317 · Jael token: data/jael-ai-token.txt
 Test: `npm test` · CLI: `node src/cli.js doctor|capacity|keys|serve`
 Honest status: real provider capacity requires owner keys; installer unsigned until certificate; Electron packaging config included, NSIS build requires electron-builder install.
 

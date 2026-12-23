@@ -144,14 +144,15 @@ async function startHub() {
     try { const r = await fetch(`http://127.0.0.1:${hubPort}/healthz`); if (r.ok) break; } catch {}
     await new Promise(r => setTimeout(r, 250));
   }
-  const page = await (await fetch(`http://127.0.0.1:${hubPort}/`)).text();
-  consoleToken = (page.match(/nika-console-token" content="([^"]+)"/) || [])[1] || '';
+  const pageRes = await fetch(`http://127.0.0.1:${hubPort}/`);
+  const page = await pageRes.text();
+  consoleToken = (pageRes.headers.get('set-cookie') || '').split(';')[0];
   return { page, log };
 }
 async function stopHub() { if (hub) { hub.kill('SIGKILL'); hub = null; await new Promise(r => setTimeout(r, 400)); } }
 const api = async (method, p, body, headers = {}) => {
   const r = await fetch(`http://127.0.0.1:${hubPort}` + p, { method,
-    headers: { 'Content-Type': 'application/json', 'x-nika-console-token': consoleToken, ...headers },
+    headers: { 'Content-Type': 'application/json', Cookie: consoleToken, ...headers },
     body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {}
   return { status: r.status, j, text, headers: r.headers };
@@ -162,7 +163,7 @@ const chat = (body, headers = {}) => api('POST', '/v1/chat/completions', body,
 const first = await startHub();
 await test('app boots rc.54, UI has clickable notification rows', () => {
   assert.ok(first.page.includes('note-open'), 'notification rows are buttons');
-  assert.ok(first.page.includes('1.0.0-rc.54'), 'version in UI');
+  assert.ok(first.page.includes(JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8')).version), 'version in UI');
 });
 await test('T21 priority: auto routes free lane first, attribution truthful', async () => {
   upstreamCalls = [];

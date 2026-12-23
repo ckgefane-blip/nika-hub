@@ -8,9 +8,9 @@ async function consoleToken(origin) {
   if (!tokenByOrigin.has(origin)) {
     tokenByOrigin.set(origin, (async () => {
       try {
-        const html = await (await rawFetch(origin + '/')).text();
-        const m = html.match(/name="nika-console-token" content="([^"]+)"/);
-        return m && !m[1].startsWith('__') ? m[1] : null;
+        const r = await rawFetch(origin + '/'); await r.text();
+        const c = (r.headers.get('set-cookie') || '').split(';')[0];
+        return c.startsWith('nika_console=') ? c : null;
       } catch { return null; }
     })());
   }
@@ -24,16 +24,16 @@ globalThis.fetch = async (input, init = {}) => {
       const headers = new Headers(init.headers || (typeof input !== 'string' ? input.headers : undefined));
       const optOut = headers.has('x-nika-no-console-auth');
       headers.delete('x-nika-no-console-auth');
-      if (!optOut && !headers.has('x-nika-console-token')) {
+      if (!optOut && !headers.has('cookie')) {
         const tok = await consoleToken(u.origin);
-        if (tok) headers.set('x-nika-console-token', tok);
+        if (tok) headers.set('cookie', tok);
       }
       init = { ...init, headers };
       const res = await rawFetch(input, init);
       if (res.status === 401 && !optOut) { // server restarted: token rotated
         tokenByOrigin.delete(u.origin);
         const tok = await consoleToken(u.origin);
-        if (tok) { headers.set('x-nika-console-token', tok);
+        if (tok) { headers.set('cookie', tok);
           return rawFetch(input, { ...init, headers }); }
       }
       return res;

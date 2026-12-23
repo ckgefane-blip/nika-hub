@@ -105,10 +105,22 @@ function requestParts(canon={}){
 
 async function ssrfCheck(url,allowLocal=false){let u;try{u=new URL(url)}catch{throw new Error('invalid_url')}
  if(!['http:','https:'].includes(u.protocol))throw new Error('ssrf_blocked');
- const host=u.hostname;const priv=/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1|localhost$)/.test(host);
- if(priv&&!allowLocal&&!/^(127\.|::1|localhost$)/.test(host))throw new Error('ssrf_blocked_private');
- if(host==='169.254.169.254')throw new Error('ssrf_blocked_metadata');
- if(!priv&&!/^\d+\.\d+\.\d+\.\d+$/.test(host)){try{const a=await dns.lookup(host);if(/^(127\.|10\.|192\.168\.|169\.254\.)/.test(a.address))throw new Error('ssrf_blocked_dns')}catch(e){if(e.message.startsWith('ssrf'))throw e}}
+ const rawHost=u.hostname.replace(/^\[|\]$/g,'').toLowerCase();
+ let host=rawHost;
+ if(rawHost.startsWith('::ffff:')){
+  const tail=rawHost.slice(7);
+  const m=tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if(m){const hi=parseInt(m[1],16),lo=parseInt(m[2],16);
+   host=`${hi>>8}.${hi&255}.${lo>>8}.${lo&255}`;}
+  else host=tail;}
+ const isMeta=host==='169.254.169.254'||/^169\.254\./.test(host);
+ if(isMeta)throw new Error('ssrf_blocked_metadata');
+ const isLoop=/^(127\.|0\.0\.0\.0$|::1$|localhost$)/.test(host);
+ const isPriv=/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/.test(host);
+ const isNumericIp=/^(0x[0-9a-f]+|\d+)$/i.test(host);
+ if(isNumericIp&&!allowLocal)throw new Error('ssrf_blocked_private');
+ if((isLoop||isPriv)&&!allowLocal)throw new Error('ssrf_blocked_private');
+ if(!isLoop&&!isPriv&&!/^\d+\.\d+\.\d+\.\d+$/.test(host)&&!host.includes(':')){try{const a=await dns.lookup(host);const addr=String(a.address||'').replace(/^::ffff:/i,'');if(/^(127\.|0\.0\.0\.0$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$)/.test(addr)&&!(allowLocal&&/^(127\.|::1$)/.test(addr)))throw new Error('ssrf_blocked_dns')}catch(e){if(e.message.startsWith('ssrf'))throw e}}
  return u;}
 // Capacity ledger L1-L8: stock/flow typed, anti-double-count. Pools are
 // deduped logically, expired pools and pools behind a disabled
