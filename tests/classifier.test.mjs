@@ -275,7 +275,7 @@ for (const endpoint of ['/v1/chat/completions', '/v1/messages',
       assert.ok(!r.text.includes(PW),
         'response must not expose matched value');
     });
-  await t('live ' + endpoint + ': email in history blocked + trace',
+  await t('live ' + endpoint + ': email in history blocked + trace + email absent',
     async () => {
       const r = await call(endpoint,
         historyBody(endpoint, 'contact a@example.co.uk.', 'Hello again'));
@@ -285,6 +285,8 @@ for (const endpoint of ['/v1/chat/completions', '/v1/messages',
       assert.ok(f, 'pii.email finding');
       assert.equal(f.part, 'assistant');
       assert.equal(f.message_index, 0);
+      assert.ok(!r.text.includes('a@example.co.uk'),
+        'response must not expose matched email');
     });
 }
 await t('matched values absent from hub logs', () => {
