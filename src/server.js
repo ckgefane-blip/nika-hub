@@ -3431,6 +3431,69 @@ const server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://
   if(u.pathname==='/legacy')return res.end(withNonce(fs.readFileSync(path.join(__dirname,'..','public','index.html'),'utf8')
    .replaceAll('__NIKA_CONSOLE_TOKEN__','').replaceAll('1.0.0-rc.50',APP_VERSION)));
   return res.end(withNonce(B44.render(db,server.address()?.port||process.env.PORT||8317,setting,'')));}
+
+ /* rc.67: branded update pop-up page. Clicking Update in the bell must
+    pop a separate branded window IMMEDIATELY (Antigravity-style), with
+    the download progress bar inside that window — not in the bell
+    panel. Electron main polls /api/update/progress and opens this page
+    in its own always-on-top window the moment an update starts; this
+    page polls the same progress endpoint (cookie auth, nonce CSP, no
+    token in HTML) and renders logo + phase + progress bar. */
+ if(u.pathname==='/update-window'){
+  const host=String(req.headers.host||'').replace(/:\d+$/,'').toLowerCase();
+  if(!['127.0.0.1','localhost','[::1]','::1'].includes(host))
+   return err(res,403,'forbidden_host','Update window is loopback-only');
+  const nonce=crypto.randomBytes(16).toString('base64');
+  const csp=W5.HEADERS['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'nonce-"+nonce+"'");
+  res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store, no-cache, must-revalidate','Pragma':'no-cache','Expires':'0',...W5.HEADERS,'Content-Security-Policy':csp,
+   'Set-Cookie':'nika_console='+encodeURIComponent(CONSOLE_TOKEN)+'; HttpOnly; SameSite=Strict; Path=/'});
+  return res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>NIKA Hub Update</title><link rel="icon" href="/app-icon.png?v=${APP_VERSION}">
+<style>
+ html,body{margin:0;height:100%;background:#0B1F33;color:#EAF6F8;font-family:"Segoe UI",system-ui,sans-serif}
+ .wrap{box-sizing:border-box;height:100%;display:flex;flex-direction:column;justify-content:center;padding:34px 40px;gap:14px}
+ .brand{display:flex;align-items:center;gap:14px}
+ .brand img.icon{width:52px;height:52px;object-fit:contain}
+ .brand img.word{height:34px;object-fit:contain}
+ h1{font-size:20px;font-weight:600;margin:6px 0 0}
+ .msg{font-size:13.5px;color:#B9D6DE;min-height:20px}
+ .bar{height:10px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden}
+ .fill{height:100%;width:0%;border-radius:99px;background:#17C3AE;transition:width .25s ease}
+ .row{display:flex;justify-content:space-between;font-size:12.5px;color:#B9D6DE}
+ .err{color:#FFB4A2}
+ button{align-self:flex-end;background:#17C3AE;color:#04222B;border:0;border-radius:8px;padding:9px 22px;font-size:13.5px;font-weight:600;cursor:pointer;display:none}
+</style></head><body><div class="wrap">
+ <div class="brand"><img class="icon" src="/app-icon.png?v=${APP_VERSION}" alt="NIKA Hub">
+ <img class="word" src="/logo-dark.png?v=${APP_VERSION}" alt="NIKA Hub"></div>
+ <h1 id="title">Updating NIKA Hub…</h1>
+ <div class="msg" id="msg">Preparing update…</div>
+ <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barWrap" aria-label="Update progress"><div class="fill" id="fill"></div></div>
+ <div class="row"><span id="detail"></span><span id="pct">0%</span></div>
+ <button id="closeBtn" type="button">Close</button>
+</div>
+<script nonce="${nonce}">
+(function(){
+ var fill=document.getElementById('fill'),pct=document.getElementById('pct'),
+  msg=document.getElementById('msg'),detail=document.getElementById('detail'),
+  title=document.getElementById('title'),barWrap=document.getElementById('barWrap'),
+  closeBtn=document.getElementById('closeBtn');
+ closeBtn.addEventListener('click',function(){window.close();});
+ function mb(n){return (n/1048576).toFixed(1)+' MB';}
+ function tick(){
+  fetch('/api/update/progress',{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(p){
+   var pc=Math.max(0,Math.min(100,p.percent||0));
+   fill.style.width=pc+'%';pct.textContent=pc+'%';barWrap.setAttribute('aria-valuenow',pc);
+   if(p.version)title.textContent='Updating NIKA Hub to '+p.version+'…';
+   msg.textContent=p.message||'Preparing update…';
+   msg.className='msg'+(p.phase==='error'?' err':'');
+   detail.textContent=(p.downloaded&&p.total)?(mb(p.downloaded)+' of '+mb(p.total)):'';
+   if(p.phase==='error'){title.textContent='Update failed';closeBtn.style.display='block';}
+   if(p.phase==='installing'){msg.textContent='Installing, please wait… The Hub will close and reopen on the new version.';}
+  }).catch(function(){});
+ }
+ tick();setInterval(tick,250);
+})();
+</script></body></html>`);}
  /* rc.48 favicon/logo: browsers/Electron request /favicon.ico by
     default; there was no link tag and no route, so it 404'd and the
     tab/window showed a blank/default icon. Serve the real Hub icon

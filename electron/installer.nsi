@@ -21,10 +21,10 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.66"
+!define APPVERSION "1.0.0-rc.67"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
-!define ESTIMATEDSIZE_KB 370432
+!define ESTIMATEDSIZE_KB 370600
 !define PUBLISHER "OTSI Ltd"
 !define EXENAME "NIKA AI HUB.exe"
 !ifndef UNPACKED
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.66"
-VIFileVersion "1.0.0.66"
+VIProductVersion "1.0.0.67"
+VIFileVersion "1.0.0.67"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -53,6 +53,13 @@ VIAddVersionKey "ProductVersion" "${APPVERSION}"
 VIAddVersionKey "FileVersion" "${APPVERSION}"
 
 !define MUI_ABORTWARNING
+; rc.67: branded Setup window — NIKA Hub logo in the page header
+; (instfiles/update page included) and on welcome/finish pages.
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_BITMAP "header.bmp"
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_WELCOMEFINISHPAGE_BITMAP "welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_CUSTOMFUNCTION_GUIINIT UpdateGUIInit
 ; rc.63 /UPDATE mode (bell update, Antigravity-style): Setup window shows
 ; only "Installing, please wait..." + progress bar, closes the Hub,

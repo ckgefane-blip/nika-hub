@@ -23,7 +23,7 @@ process.env.PORT=process.env.PORT||'8317';
 // another program, the core falls back to a free port and publishes it;
 // the shell must follow the real endpoint, never crash on EADDRINUSE.
 let URL='http://127.0.0.1:'+process.env.PORT;
-let win=null,tray=null,quitting=false;
+let win=null,tray=null,quitting=false,updateWin=null,updateWinClosedFor=null;
 if(!app.requestSingleInstanceLock()){app.quit();}
 else{
  app.on('second-instance',()=>{openConsole();}); // focus existing instance
@@ -49,6 +49,43 @@ else{
   win.on('close',e=>{saveState();if(!quitting){e.preventDefault();win.hide();}});
   win.on('resize',saveState);win.on('move',saveState);}
 
+
+ /* rc.67: immediate branded update pop-up (owner request,
+    Antigravity-style). The moment an update starts (bell click ->
+    server progress phase checking/downloading/...), a separate
+    branded window pops up with the download progress bar inside it.
+    Progress no longer lives in the bell panel. Main window hides so
+    only the pop-up shows, like Setup; on error/close it returns. */
+ function openUpdateWindow(){
+  if(updateWin&&!updateWin.isDestroyed()){updateWin.show();updateWin.focus();return;}
+  updateWin=new BrowserWindow({width:560,height:360,center:true,resizable:false,
+   minimizable:false,maximizable:false,alwaysOnTop:true,skipTaskbar:false,
+   title:'NIKA Hub Update',icon:ICON_PATH,autoHideMenuBar:true,backgroundColor:'#0B1F33',
+   webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  updateWin.setMenuBarVisibility(false);
+  updateWin.loadURL(URL+'/update-window?v='+APP_VERSION);
+  updateWin.on('closed',()=>{updateWin=null;updateWinClosedFor='downloading';
+   if(win&&!win.isDestroyed()&&!quitting){win.show();win.focus();}});
+  if(win&&!win.isDestroyed())win.hide();
+  updateWin.show();updateWin.focus();}
+ let updatePollTimer=null;
+ function watchUpdateProgress(){
+  if(updatePollTimer)return;
+  updatePollTimer=setInterval(async()=>{
+   if(quitting)return;
+   let p=null;try{p=await api('/api/update/progress');}catch{return;}
+   if(!p)return;
+   const active=['checking','downloading','verifying','installing'].includes(p.phase);
+   const fresh=p.updated_at&&(Date.now()-Date.parse(p.updated_at)<15000);
+   if(active&&fresh){
+     if(updateWinClosedFor!==p.phase||p.phase==='installing')openUpdateWindow();
+   }else if(p.phase==='error'&&fresh){
+     openUpdateWindow();
+   }
+   if(updateWin&&!updateWin.isDestroyed()&&p.phase==='idle'){
+     const w=updateWin;updateWin=null;w.close();}
+  },300);
+  if(updatePollTimer.unref)updatePollTimer.unref();}
  function openConsole(){if(!win||win.isDestroyed()){createWindow();return;}
   if(win.isMinimized())win.restore();win.show();win.focus();
   const u=win.webContents.getURL();
@@ -216,6 +253,7 @@ else{
   // Wait until the core answers before showing the app window.
   for(let i=0;i<50;i++){try{const r=await fetch(URL+'/healthz');if(r.ok)break;}catch{} await new Promise(r=>setTimeout(r,200));}
   createWindow();
+  watchUpdateProgress();
   if(info&&info.fallback){const old=info.existingHub&&info.existingHub.isHub;
    dialog.showMessageBox(win,{type:'info',title:'NIKA Hub is running',
     message:'Port '+info.preferred+' was already in use'+(old?' by NIKA Hub '+info.existingHub.version+' (probably still in the system tray)':' by another program')+'.',

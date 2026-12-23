@@ -1098,7 +1098,7 @@ window.NikaGateway = (function(){
         '. One click downloads, verifies and installs over this version — data, keys and settings preserved.</span>'+
         '<span style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-sm btn-primary" data-act="update-apply"'+(updateBusy?' disabled':'')+'>'+
         (updateBusy?'Updating…':'Update now')+'</button>'+
-        '<button class="btn btn-sm" data-act="update-dismiss" data-version="'+escHtml(updateState.latest)+'">Dismiss</button></span>'+updateBarHtml()+'</span>';
+        '<button class="btn btn-sm" data-act="update-dismiss" data-version="'+escHtml(updateState.latest)+'">Dismiss</button></span></span>';
     }else{
       note.innerHTML='<span class="note-ico" style="background:transparent"><img src="/app-icon.png?v='+escHtml(ver)+'" alt="NIKA Hub" width="26" height="26" style="width:26px;height:26px;object-fit:contain;display:block"></span>'+
         '<span style="min-width:0">'+'<span class="note-t" style="display:block">Update check failed</span>'+
@@ -1127,7 +1127,7 @@ window.NikaGateway = (function(){
       '<button class="btn btn-sm" data-act="update-check">Check for updates</button>'+
       (st.status==='update_available'
         ?'<button class="btn btn-sm btn-primary" data-act="update-apply"'+(updateBusy?' disabled':'')+'>'+(updateBusy?'Updating…':'Update now to '+escHtml(st.latest))+'</button>':'')+
-      '</div><div data-update-bar>'+updateBarHtml()+'</div><p class="muted" style="font-size:12px;margin-top:12px" id="updateStatus">'+
+      '</div><div data-update-bar></div><p class="muted" style="font-size:12px;margin-top:12px" id="updateStatus">'+
       escHtml(st.status==='up_to_date'?('You are up to date — version '+(st.current||'')+' is the latest.'):(st.message||'Update status unknown until checked. Click Check for updates.'))+'</p></div>';
     content.appendChild(card);
   }
@@ -1181,7 +1181,9 @@ window.NikaGateway = (function(){
       if(updatePoll)clearInterval(updatePoll);
       updatePoll=setInterval(pollUpdateProgress,500);
       var old=document.getElementById('nikaUpdateCard');if(old)old.remove();renderUpdateCard();
-      notice('Downloading update and verifying SHA-256…');
+      /* rc.67: branded update pop-up opens immediately (Electron
+         watches progress); close the bell — progress lives there. */
+      var bw=document.getElementById('bellWrap');if(bw)bw.classList.remove('open');
       api('POST','/api/update/apply',{}).then(function(r){
         notice(r.message||'Update installed');
         updateProg={phase:'installing',percent:100,message:'Installing — the Hub will close and reopen on the new version…'};
