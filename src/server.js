@@ -2563,6 +2563,14 @@ route('POST','/api/update/apply',async(req,res)=>{
   // progress window never popped up (owner saw bell-panel progress only).
   const setupChild=spawn(file,['/UPDATE'],
    {detached:true,stdio:'ignore',windowsHide:false});setupChild.unref();
+  // rc.68: spawn outcome must be provable from the launch log — rc.67
+  // owner saw no Setup pop-up and there was no pid/error/exit record.
+  // An unhandled ChildProcess 'error' would also throw in the Hub.
+  const logLaunch=m=>{try{fs.appendFileSync(path.join(dir,'update-launch.log'),
+    new Date().toISOString()+' '+m+'\n');}catch{}};
+  logLaunch('setup spawned pid='+(setupChild.pid||'unknown')+' args=/UPDATE windowsHide=false');
+  setupChild.on('error',e=>logLaunch('setup spawn ERROR '+e.message));
+  setupChild.on('exit',(code,signal)=>logLaunch('setup exit code='+code+' signal='+signal));
   // Fallback waiter ONLY relaunches the Hub if Setup did not; it never
   // launches Setup, so no hidden chain touches the Setup window.
   fs.writeFileSync(vbs,

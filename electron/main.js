@@ -121,7 +121,11 @@ else{
  // ---- rc.59 complete menu actions (real APIs / real UI clicks) ----
  async function consoleToken(){try{const cs=await session.defaultSession.cookies.get({url:URL,name:'nika_console'});return cs&&cs[0]?cs[0].value:''}catch{return ''}}
  async function api(pathname,method,body){
-  const tok=await consoleToken();
+  let tok=await consoleToken();
+  // rc.68: if the console cookie is not in the session yet (fresh
+  // start / cache purge), prime it from the console page and re-read,
+  // so the update pop-up watcher never silently 401s forever.
+  if(!tok){try{await fetch(URL+'/');}catch{} tok=await consoleToken();}
   const r=await fetch(URL+pathname,{method:method||'GET',
    headers:{'X-NIKA-Console-Token':tok,'content-type':'application/json'},
    body:body===undefined?undefined:JSON.stringify(body)});

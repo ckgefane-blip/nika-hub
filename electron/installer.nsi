@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.67"
+!define APPVERSION "1.0.0-rc.68"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 370600
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.67"
-VIFileVersion "1.0.0.67"
+VIProductVersion "1.0.0.68"
+VIFileVersion "1.0.0.68"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -238,6 +238,7 @@ Function .onInit
   ${EndIf}
   ${If} $UpdateMode == 1
     SetAutoClose true
+    SetDetailsView show
     ; Preserve the owner's installer language (no language dialog in
     ; update mode; without this the section would rewrite it to "en").
     ReadRegDWORD $0 HKCU "Software\NIKA Hub" "InstallerLanguageId"
@@ -301,23 +302,33 @@ FunctionEnd
 
 ; rc.66: force Setup window visible+foreground from instfiles PRE,
 ; after the NSIS dialog exists (GUIInit ran before dialog creation).
-Function ShowUpdateWindow
-  Call LogUpdateMode
+; rc.68: owner rc.66->rc.67 saw NO Setup pop-up at all, despite direct
+; visible spawn + ShowWindow in GUIInit/instfiles PRE (string-tested
+; only, never Windows-proven). Force-show must therefore not depend on
+; one early call: restore + topmost-toggle + foreground, repeated at
+; GUIInit, instfiles PRE and section start (dialog definitely exists),
+; PLUS a Banner topmost pop-up (own window, cannot sit behind the Hub
+; or inherit a hidden main-dialog state) for the whole install.
+Function ForceShowUpdateWindow
   ${If} $UpdateMode == 1
-    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)'
+    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 9)'
+    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p -1, i 0, i 0, i 0, i 0, i 0x0043)'
+    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p -2, i 0, i 0, i 0, i 0, i 0x0043)'
     System::Call 'user32::SetForegroundWindow(p $HWNDPARENT)'
     BringToFront
   ${EndIf}
+FunctionEnd
+
+Function ShowUpdateWindow
+  Call LogUpdateMode
+  Call ForceShowUpdateWindow
 FunctionEnd
 
 ; rc.65: old launchers start Setup with a HIDDEN window style, which
 ; would keep even the un-silenced update window invisible. Force the
 ; Setup window visible + foreground in update mode.
 Function UpdateGUIInit
-  ${If} $UpdateMode == 1
-    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)'
-    BringToFront
-  ${EndIf}
+  Call ForceShowUpdateWindow
 FunctionEnd
 
 Function un.onInit
@@ -325,6 +336,13 @@ Function un.onInit
 FunctionEnd
 
 Section "Install"
+  ; rc.68: dialog + instfiles page exist now — force-show again and
+  ; raise the Banner pop-up so progress is visible no matter what
+  ; window state the launcher/main dialog arrived in.
+  Call ForceShowUpdateWindow
+  ${If} $UpdateMode == 1
+    Banner::show /NOUNLOAD "NIKA Hub update$\r$\nInstalling, please wait..."
+  ${EndIf}
   ; Belt and braces: user may have relaunched the Hub from the tray
   ; while sitting on the Welcome/Directory pages.
   Call CloseRunningHub
@@ -348,10 +366,12 @@ Section "Install"
   !insertmacro Reassemble "icudtl.dat" icu
   !insertmacro Reassemble "resources.pak" pak
   IfFileExists "$INSTDIR\${EXENAME}" verify_asar 0
+    Banner::destroy
     MessageBox MB_OK|MB_ICONSTOP "NIKA Hub install incomplete: ${EXENAME} missing. Your data is preserved; please run Setup again."
     Abort
   verify_asar:
   IfFileExists "$INSTDIR\resources\app.asar" verify_done 0
+    Banner::destroy
     MessageBox MB_OK|MB_ICONSTOP "NIKA Hub install incomplete: app.asar missing. Your data is preserved; please run Setup again."
     Abort
   verify_done:
@@ -408,6 +428,7 @@ Section "Install"
   ; and its "Start now" checkbox — so a silent install must relaunch the
   ; Hub itself, or the App closes for the update and never reopens.
   ; Data lives outside $INSTDIR and is preserved across the upgrade.
+  Banner::destroy
   ${If} ${Silent}
   ${OrIf} $UpdateMode == 1
     DetailPrint "Reopening NIKA Hub..."
