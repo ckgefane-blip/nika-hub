@@ -24,8 +24,12 @@ t('claude ordinary+tools internal',()=>{
   tools:[{name:'send_email',description:'password api_key',input_schema:{type:'object',properties:{password:{type:'string'}}}}],
   messages:[{role:'user',content:'Write an invoice template.'}]},'messages');
  assert.equal(cls('internal',C.requestParts(canon)),'internal');});
-t('findings trace names part/kind only',()=>{
+t('findings trace: rule/indices/count, no matched value',()=>{
  const r=C.classifyRequest('internal',{user:'contact awore@example.com'});
- assert.deepEqual(Object.keys(r.findings[0]).sort(),['kind','level','part']);});
+ assert.deepEqual(Object.keys(r.findings[0]).sort(),
+  ['content_block_index','count','kind','level','message_index','part','rule_id']);
+ assert.equal(r.findings[0].rule_id,'pii.email');
+ assert.equal(r.findings[0].count,1);
+ assert.ok(!JSON.stringify(r.findings).includes('awore@example.com'));});
 t('version rc58',()=>assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8')).version,'1.0.0-rc.70'));
 console.log(`\n${pass} PASS, ${fail} FAIL`);process.exit(fail?1:0);

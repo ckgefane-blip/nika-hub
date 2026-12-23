@@ -6,30 +6,113 @@ function enc(key,plain){const iv=crypto.randomBytes(12),c=crypto.createCipheriv(
 function dec(key,s){const [iv,tag,e]=s.split('.').map(x=>Buffer.from(x,'base64'));const d=crypto.createDecipheriv('aes-256-gcm',key,iv);d.setAuthTag(tag);return Buffer.concat([d.update(e),d.final()]).toString('utf8');}
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const CLASSES=['public','internal','confidential','restricted'];
-// Local detection patterns (Page 11): content is scanned on this machine
-// only; a match can only RAISE the classification, never lower it.
-const DETECTORS=[
- {kind:'pii',label:'PII (emails, phones, IDs)',max:20,level:'confidential',
-  re:/[\w.+-]+@[\w-]+\.[\w.]+|account(?:\s*number)?\s*[:#]?\s*[0-9][0-9-]{4,}|(?:\+\d[\s-]?){10,14}\d|\b\d{3}[- ]\d{3,4}[- ]\d{4}\b/gi},
- {kind:'secrets',label:'Secrets (keys, tokens)',max:10,level:'restricted',
-  re:/-----BEGIN|api[_-]?key[\"']?\s*[:=]|password[\"']?\s*[:=]|bearer\s+[a-z0-9._-]{16,}|sk-[A-Za-z0-9_-]{16,}/gi},
+// Local detection rules (shared classifier): content is scanned on this
+// machine only; a match can only RAISE the classification, never lower
+// it. Every rule has a stable ID for the redacted trace; matched values
+// are never returned, logged or reported -- only rule, part, canonical
+// message/content-block indices and count.
+const FILE_EXT_TLDS=new Set(['png','jpg','jpeg','gif','svg','webp','ico','bmp','tif','tiff','pdf','txt','md','json','js','ts','mjs','cjs','css','html','htm','zip','tar','gz','mp3','mp4','wav','mov','doc','docx','xls','xlsx','ppt','pptx','csv','log','db','sqlite','exe','dll','so','dylib','py','rb','go','rs','java','sh','yml','yaml','toml','xml']);
+function countEmails(text){
+ const re=/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+ let n=0,m;
+ while((m=re.exec(text))){
+  const addr=m[0],at=addr.lastIndexOf('@');
+  const local=addr.slice(0,at),domain=addr.slice(at+1).toLowerCase();
+  if(local.startsWith('.')||local.endsWith('.')||local.includes('..'))continue;
+  const labels=domain.split('.');
+  if(labels.some(l=>!l||l.startsWith('-')||l.endsWith('-')))continue;
+  const tld=labels[labels.length-1];
+  if(FILE_EXT_TLDS.has(tld))continue; // icon@2x.png and friends: file names
+  // Package versions: pkg@1.0.0-rc.70, react@18.3.1-beta.next -- the part
+  // after @ is a version number, not a mail domain.
+  if(/^\d+(?:\.\d+)+(?:[-.][A-Za-z0-9.-]*)?$/.test(domain))continue;
+  if(/^\d+$/.test(labels[0])&&/^\d/.test(labels[1]||''))continue;
+  n++;}
+ return n;}
+const PLACEHOLDER_VALUES=new Set(['string','number','boolean','object','array','null','undefined','example','placeholder','redacted','required','optional','true','false','password','api_key','apikey','token','secret','your_api_key','your-api-key','your_password','changeme','none','n/a','missing','invalid','incorrect','expired','field','policy','manager','reset','protection','authentication','credentials','credential','value','values','key','keys','here','this','that','with','from','your','mine','the','and','for','not','set','get','use','using','used','enter','provide','provided','prompt','input','output','header','headers','variable','environment','config','configuration','settings','setting','await','return','function','async','new','typeof','void','delete','instanceof','prompt(']);
+function isPlaceholderValue(v){
+ const low=v.toLowerCase();
+ if(PLACEHOLDER_VALUES.has(low))return true;
+ if(/^(?:x{2,}|\*{2,}|\.{2,}|-{2,}|_{2,}|<[^>]*>|\{\{.*\}\}|\$\{.*\}|%[^%]+%|your[-_]|example[-_]?|placeholder|redacted|insert[-_]|replace[-_]|todo\b|tbd\b)/i.test(v))return true;
+ if(/^(?:string|number|boolean|object|array)(?:\[\])?$/.test(low))return true;
+ return false;}
+function isCodeReference(v){
+ // req.body.password, process.env.OPENAI_API_KEY, config.apiKey,
+ // getSecret(), env['API_KEY'] -- references, not literal values.
+ if(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(v))return true;
+ if(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\([^)]*\)$/.test(v))return true;
+ if(/^[A-Za-z_$][\w$]*\[[^\]]+\]$/.test(v))return true;
+ if(/^\$\{[^}]*\}$/.test(v))return true;
+ return false;}
+function labelledSecretCount(text){
+ // Labelled secrets require a literal value: api_key/password (and the
+ // token/secret labels) followed by : or = or "is" and an actual value,
+ // unquoted or in single/double quotes, including JSON-like text.
+ // Bare labels, type names, placeholders and code references do not
+ // count; a plausible assignment value counts even when unsure.
+ const re=/(?<![\w$.])\\?["']?(?:[A-Za-z][A-Za-z0-9]*_)?(api[_-]?key|password|passwd|access[_-]?token|auth[_-]?token|secret)\\?["']?\s*(?::|=|\bis\b)\s*/gi;
+ let n=0,m;
+ while((m=re.exec(text))){
+  const rest=text.slice(re.lastIndex);
+  let value=null,quoted=false;
+  const q=rest.match(/^\\?(["'])(.*?)(?:\\?\1|$)/s);
+  if(q&&(rest.startsWith(q[1])||rest.startsWith('\\'+q[1]))){
+   value=q[2];quoted=true;}
+  else{
+   const u=rest.match(/^[^\s"',}\];]+/);
+   if(u)value=u[0].replace(/[.,;:)]+$/,'');}
+  if(value===null||value==='')continue;
+  if(!quoted&&(value.startsWith('{')||value.startsWith('[')))continue;
+  if(isPlaceholderValue(value))continue;
+  if(isCodeReference(value))continue;
+  if(value.length<3)continue;
+  n++;}
+ return n;}
+const countRe=(text,re)=>(String(text).match(re)||[]).length;
+const RULES=[
+ {id:'pii.email',kind:'pii',label:'PII (emails, phones, IDs)',level:'confidential',max:20,
+  find:t=>countEmails(t)},
+ {id:'pii.account_number',kind:'pii',label:'PII (emails, phones, IDs)',level:'confidential',max:20,
+  find:t=>countRe(t,/account(?:\s*number)?\s*[:#]?\s*[0-9][0-9-]{4,}/gi)},
+ {id:'pii.phone',kind:'pii',label:'PII (emails, phones, IDs)',level:'confidential',max:20,
+  find:t=>countRe(t,/(?:\+\d[\s-]?){10,14}\d|\b\d{3}[- ]\d{3,4}[- ]\d{4}\b/g)},
+ {id:'secrets.private_key',kind:'secrets',label:'Secrets (keys, tokens)',level:'restricted',max:10,
+  find:t=>countRe(t,/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/g)},
+ {id:'secrets.bearer_token',kind:'secrets',label:'Secrets (keys, tokens)',level:'restricted',max:10,
+  find:t=>countRe(t,/\bbearer\s+[A-Za-z0-9][A-Za-z0-9._~+\/-]{15,}={0,2}/gi)},
+ {id:'secrets.provider_key',kind:'secrets',label:'Secrets (keys, tokens)',level:'restricted',max:10,
+  // \b before sk-: task-classification-rules must not match.
+  find:t=>countRe(t,/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})/g)},
+ {id:'secrets.labelled_value',kind:'secrets',label:'Secrets (keys, tokens)',level:'restricted',max:10,
+  find:t=>labelledSecretCount(t)},
  // rc.58: bare topic words (invoice, salary, patient...) are ordinary
  // conversation, not sensitive data. Financial/health raise only with
  // sensitive context: a value, account/card number, or personal record.
- {kind:'financial',label:'Financial terms',max:20,level:'confidential',
-  re:/\b(?:bank account|iban|credit card)\b[^\n]{0,24}\d|\b(?:invoice|salary|payment due)\b[^\n]{0,24}(?:[$\u00a3\u20ac\u20a6]\s?\d|\d[\d,]*\.?\d*\s?(?:usd|ngn|eur|gbp|dollars?|naira))|\bmy (?:salary|bank account|credit card|iban)\b[^\n]{0,24}\d/gi},
- {kind:'health',label:'Health information',max:20,level:'confidential',
-  re:/\b(?:medical record|prescription)\b[^\n]{0,24}(?:for|of|:)\s*\w|\b(?:diagnosis|blood pressure)\b[^\n]{0,24}(?:\b(?:is|was)\b|:)\s*[\w\d]|\bpatient\b[^\n]{0,16}(?:name|id|record)\b/gi}];
-function detectContent(bodyText=''){const text=String(bodyText||'');const matches=[];
- for(const d of DETECTORS){const found=text.match(d.re)||[];
-  if(found.length)matches.push({kind:d.kind,label:d.label,level:d.level,count:Math.min(found.length,d.max),max:d.max});}
+ {id:'financial.sensitive_context',kind:'financial',label:'Financial terms',level:'confidential',max:20,
+  find:t=>countRe(t,/\b(?:bank account|iban|credit card)\b[^\n]{0,24}\d|\b(?:invoice|salary|payment due)\b[^\n]{0,24}(?:[$\u00a3\u20ac\u20a6]\s?\d|\d[\d,]*\.?\d*\s?(?:usd|ngn|eur|gbp|dollars?|naira))|\bmy (?:salary|bank account|credit card|iban)\b[^\n]{0,24}\d/gi)},
+ {id:'health.sensitive_context',kind:'health',label:'Health information',level:'confidential',max:20,
+  find:t=>countRe(t,/\b(?:medical record|prescription)\b[^\n]{0,24}(?:for|of|:)\s*\w|\b(?:diagnosis|blood pressure)\b[^\n]{0,24}(?:\b(?:is|was)\b|:)\s*[\w\d]|\bpatient\b[^\n]{0,16}(?:name|id|record)\b/gi)}];
+const DETECTORS=[...new Map(RULES.map(r=>[r.kind,
+ {kind:r.kind,label:r.label,max:r.max,level:r.level}])).values()];
+function ruleFindings(text,rules=RULES){
+ const t=String(text||'');const out=[];
+ for(const r of rules){const count=r.find(t);
+  if(count>0)out.push({rule_id:r.id,kind:r.kind,level:r.level,count});}
+ return out;}
+function detectContent(bodyText=''){
+ const rules=ruleFindings(bodyText);
+ const byKind=new Map();
+ for(const f of rules){
+  const d=DETECTORS.find(x=>x.kind===f.kind);
+  const cur=byKind.get(f.kind)||{kind:f.kind,label:d.label,level:f.level,count:0,max:d.max};
+  cur.count=Math.min(cur.count+f.count,d.max);byKind.set(f.kind,cur);}
  const specifics=[];
- if(/[\w.+-]+@[\w-]+\.[\w.]+/.test(text))specifics.push('email');
- if(/account(?:\s*number)?\s*[:#]?\s*[0-9][0-9-]{4,}/i.test(text))specifics.push('account number');
- if(matches.some(m=>m.kind==='secrets'))specifics.push('secret');
- if(matches.some(m=>m.kind==='financial'))specifics.push('financial term');
- if(matches.some(m=>m.kind==='health'))specifics.push('health term');
- return {matches,specifics};}
+ if(rules.some(f=>f.rule_id==='pii.email'))specifics.push('email');
+ if(rules.some(f=>f.rule_id==='pii.account_number'))specifics.push('account number');
+ if(rules.some(f=>f.kind==='secrets'))specifics.push('secret');
+ if(rules.some(f=>f.kind==='financial'))specifics.push('financial term');
+ if(rules.some(f=>f.kind==='health'))specifics.push('health term');
+ return {matches:[...byKind.values()],specifics,rules};}
 function normalizeClassification(declared){if(declared===null||declared===undefined||declared==='')return null;const v=String(declared).trim().toLowerCase().replace(/[\s-]+/g,'_');if(CLASSES.includes(v))return v;if(['local_only','localonly','private','secret','top_secret'].includes(v))return 'restricted';return 'confidential';}
 function effectiveClassification(declared,bodyText=''){let c=normalizeClassification(declared)||'confidential';
  for(const m of detectContent(bodyText).matches)
@@ -40,22 +123,12 @@ const localOnly=c=>c==='confidential'||c==='restricted';
 // System/developer instructions and tool definitions are client boilerplate:
 // ordinary words (email, password, payment) and schema property names such
 // as "password": {...} must NOT raise the class. Only a genuine credential
-// VALUE in those parts raises to restricted. User/assistant content, tool
-// inputs and tool outputs keep the full detectors above.
-const PLACEHOLDER_VALUES=new Set(['string','number','boolean','object','array','null','undefined','example','placeholder','redacted','required','optional','true','false','password','api_key','apikey','token','secret','your_api_key','your-api-key','your_password','changeme','none','n/a']);
-function credentialValuePresent(text=''){
- const t=String(text||'');
- if(/-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/.test(t))return true;
- if(/\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})/.test(t))return true;
- if(/\bbearer\s+[A-Za-z0-9][A-Za-z0-9._-]{15,}/i.test(t))return true;
- const re=/(?:api[_-]?key|password|passwd|secret|access[_-]?token|auth[_-]?token)\s*(?:[:=]|\bis\b)\s*["']?([^\s"',}\]<]{8,})/gi;
- let m;while((m=re.exec(t))){
-  const v=m[1].replace(/["']+$/,'').toLowerCase();
-  if(PLACEHOLDER_VALUES.has(v))continue;
-  if(/^(?:x{3,}|\*{3,}|\.{3,}|<|your[-_]|example|placeholder|redacted)/.test(v))continue;
-  if(/^(?:string|number|boolean|object|array)$/.test(v))continue;
-  return true;}
- return false;}
+// (private key, bearer/provider key, labelled literal value) in those
+// parts raises to restricted. User/assistant content, tool inputs and
+// tool outputs keep the full shared rules above.
+const SECRET_RULES=RULES.filter(r=>r.kind==='secrets');
+function credentialFindings(text=''){return ruleFindings(text,SECRET_RULES);}
+function credentialValuePresent(text=''){return credentialFindings(text).length>0;}
 const BOILERPLATE_PARTS=new Set(['system','developer','tool_definitions']);
 function partText(v){
  if(v===null||v===undefined)return '';
@@ -65,16 +138,27 @@ function partText(v){
   if(typeof v.text==='string')return v.text;
   try{return JSON.stringify(v)}catch{return ''}}
  return String(v);}
+function segmentsOf(value){
+ if(value===null||value===undefined)return [];
+ if(Array.isArray(value))return value.flatMap(segmentsOf);
+ if(typeof value==='object'&&typeof value.text==='string'&&
+    ('message_index' in value||'content_block_index' in value))
+  return [{text:value.text,
+   message_index:value.message_index??null,
+   content_block_index:value.content_block_index??null}];
+ const text=partText(value);
+ return text?[{text,message_index:null,content_block_index:null}]:[];}
 function inspectParts(parts={}){
  const findings=[];
  for(const [part,value] of Object.entries(parts||{})){
-  const text=partText(value);if(!text)continue;
-  if(BOILERPLATE_PARTS.has(part)){
-   if(credentialValuePresent(text))
-    findings.push({part,kind:'secrets',level:'restricted'});
-   continue;}
-  for(const m of detectContent(text).matches)
-   findings.push({part,kind:m.kind,level:m.level});}
+  for(const seg of segmentsOf(value)){
+   if(!seg.text)continue;
+   const found=BOILERPLATE_PARTS.has(part)
+    ?credentialFindings(seg.text):ruleFindings(seg.text);
+   for(const f of found)
+    findings.push({part,kind:f.kind,level:f.level,rule_id:f.rule_id,
+     message_index:seg.message_index,
+     content_block_index:seg.content_block_index,count:f.count});}}
  return findings;}
 function classifyRequest(declared,parts={}){
  // Explicit declaration is a floor, never downgraded; unrecognised labels
@@ -85,22 +169,41 @@ function classifyRequest(declared,parts={}){
   if(CLASSES.indexOf(f.level)>CLASSES.indexOf(c))c=f.level;
  return {classification:c,findings};}
 // Split a canonicalised request (gateway canonRequest output) into parts.
+// Segments carry indices into the original canonical request:
+// message_index = index in canon.messages, content_block_index = index
+// of the content block within that message (tool calls follow content
+// blocks). Tool definitions have no message: message_index null,
+// content_block_index = tool index.
 function requestParts(canon={}){
  const parts={system:[],developer:[],user:[],assistant:[],
   tool_definitions:[],tool_inputs:[],tool_outputs:[]};
- for(const m of canon.messages||[]){
-  if(!m)continue;
+ const seg=(part,text,mi,bi)=>{if(text)parts[part].push(
+  {text,message_index:mi,content_block_index:bi});};
+ (canon.messages||[]).forEach((m,mi)=>{
+  if(!m)return;
   const role=String(m.role||'user').toLowerCase();
-  if(role==='system')parts.system.push(partText(m.content));
-  else if(role==='developer')parts.developer.push(partText(m.content));
-  else if(role==='tool'||role==='function')parts.tool_outputs.push(partText(m.content));
-  else if(role==='assistant'){
-   if(m.content)parts.assistant.push(partText(m.content));
-   for(const tc of m.tool_calls||[])
-    parts.tool_inputs.push(partText(tc.function?.arguments??tc.arguments??tc.input??''));
-   if(m.function_call)parts.tool_inputs.push(partText(m.function_call.arguments||''));}
-  else parts.user.push(partText(m.content));}
- if(canon.tools&&canon.tools.length)parts.tool_definitions.push(partText(canon.tools));
+  const basePart=role==='system'?'system':role==='developer'?'developer'
+   :(role==='tool'||role==='function')?'tool_outputs'
+   :role==='assistant'?'assistant':'user';
+  let blockCount=0;
+  if(Array.isArray(m.content)){
+   blockCount=m.content.length;
+   m.content.forEach((block,bi)=>{
+    if(!block||typeof block!=='object'){seg(basePart,partText(block),mi,bi);return;}
+    if(block.type==='tool_result')seg('tool_outputs',partText(block.content??block),mi,bi);
+    else if(block.type==='tool_use')
+     seg('tool_inputs',partText(block.input??block.arguments??''),mi,bi);
+    else seg(basePart,partText(block),mi,bi);});}
+  else if(m.content){blockCount=1;seg(basePart,partText(m.content),mi,0);}
+  (m.tool_calls||[]).forEach((tc,i)=>
+   seg('tool_inputs',
+    partText(tc.function?.arguments??tc.arguments??tc.input??''),
+    mi,blockCount+i));
+  if(m.function_call)
+   seg('tool_inputs',partText(m.function_call.arguments||''),
+    mi,blockCount+(m.tool_calls||[]).length);});
+ (canon.tools||[]).forEach((tool,i)=>
+  seg('tool_definitions',partText(tool),null,i));
  return parts;}
 
 async function ssrfCheck(url,allowLocal=false){let u;try{u=new URL(url)}catch{throw new Error('invalid_url')}
@@ -169,7 +272,7 @@ function scoreModel(m,profile,nowMs=Date.now()){let s=(m.quality||50)*0.4+(m.spe
  if(m.expires_at){const days=(Date.parse(m.expires_at)-nowMs)/864e5;if(days<7)s+=20;if(days<2)s+=20;}
  return s;}
 function compress(text){return text.replace(/\s+/g,' ').trim();}
-module.exports={vaultKey,enc,dec,hash,CLASSES,normalizeClassification,effectiveClassification,detectContent,credentialValuePresent,inspectParts,classifyRequest,requestParts,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
+module.exports={vaultKey,enc,dec,hash,CLASSES,normalizeClassification,effectiveClassification,detectContent,credentialValuePresent,credentialFindings,CLASSIFIER_RULES:RULES.map(r=>r.id),inspectParts,classifyRequest,requestParts,DETECTORS:DETECTORS.map(({kind,label,max,level})=>({kind,label,max,level})),localOnly,ssrfCheck,ledger,scoreModel,compress};
 // --- Wave 2: bandit (persisted), compression, expiry ---
 function banditStats(db){try{return JSON.parse(db.prepare("SELECT v FROM settings WHERE k='bandit_stats'").get()?.v||'{}')}catch{return{}}}
 function banditUpdate(db,modelId,ok,latencyMs){const s=banditStats(db);const m=s[modelId]||{a:1,b:1,n:0,lat:0};
