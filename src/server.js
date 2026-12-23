@@ -62,7 +62,7 @@ const setting=k=>db.prepare('SELECT v FROM settings WHERE k=?').get(k)?.v;
 // keeps the owner default (confidential). Content detection (PII etc.)
 // can only raise, so confidential explicit / PII stays local-only.
 const INTERNAL_CLIENTS=new Set(['jael-ai','nika-playground','nika-console']);
-function classificationFor(client,declared,text,headerVal){
+function classificationDetailFor(client,declared,text,headerVal){
  const prof=W5.agentProfiles(db)[client.client_id]||{};
  let dflt=prof.classification_default;
  if(!dflt&&!INTERNAL_CLIENTS.has(client.client_id)){
@@ -71,12 +71,24 @@ function classificationFor(client,declared,text,headerVal){
  if(!dflt)dflt=client.client_id==='jael-ai'
   ?(setting('default_classification')||'internal'):'internal';
  const base=declared||headerVal||dflt;
+ const base_source=declared?'declared':headerVal?'header'
+  :prof.classification_default?'client_default':'default';
  // rc.57: object = separated request parts (system/developer/user/
  // assistant/tool definitions/inputs/outputs); string = plain user text.
- const cls=(text&&typeof text==='object')
-  ?C.classifyRequest(base,text).classification
-  :C.effectiveClassification(base,text);
- return W5.raiseClassification(cls,prof.classification_floor);}
+ // rc.58: redacted decision trace (part/kind/level only, never content)
+ // so a blocked request names exactly which component raised the class.
+ let cls,findings=[];
+ if(text&&typeof text==='object'){const r=C.classifyRequest(base,text);
+  cls=r.classification;findings=r.findings;}
+ else{cls=C.effectiveClassification(base,text);
+  findings=C.detectContent(text||'').matches
+   .map(m=>({part:'user',kind:m.kind,level:m.level}));}
+ const floored=W5.raiseClassification(cls,prof.classification_floor);
+ return {classification:floored,base:C.normalizeClassification(base)||base,
+  base_source,floor:prof.classification_floor||null,
+  floor_applied:floored!==cls,findings};}
+function classificationFor(client,declared,text,headerVal){
+ return classificationDetailFor(client,declared,text,headerVal).classification;}
 function paidSpentUsd(){return db.prepare(
  // ALL positive cost counts toward the ceiling, incl. limited-time.
  "SELECT COALESCE(SUM(cost_usd),0)s FROM usage_ledger WHERE cost_usd>0").get().s;}
@@ -477,8 +489,9 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
  // rc.57 separate inspection: boilerplate parts (system/developer/tool
  // definitions) raise only on genuine credential values; user/assistant
  // content, tool inputs and tool outputs keep full detectors.
- const classification=classificationFor(client,b.nika?.classification||b.classification,
+ const classDetail=classificationDetailFor(client,b.nika?.classification||b.classification,
   C.requestParts(canon),req.headers['x-nika-classification']);
+ const classification=classDetail.classification;
  const budgetBlock=W5.budgetCheck(db,client);
  if(budgetBlock)return err(res,429,budgetBlock.code,budgetBlock.message,{request_id:rid,retryable:false});
  const profile=(b.model?.startsWith('auto:')||b.model==='claude-hub-auto')?aliasModel(b.model):client.profile;
@@ -541,7 +554,7 @@ async function inference(req,res,b,client,format='chat'){const rid=id();const st
   if(st&&(!st.expires_at||Date.parse(st.expires_at)>Date.now())){
    const i=cands.findIndex(m=>m.id===st.model_id);if(i>0){const [m]=cands.splice(i,1);cands.unshift(m);}}}
  db.prepare("INSERT INTO requests(id,client_id,requested_model,classification,status,modality,created_at) VALUES(?,?,?,?,?,'chat',?)").run(rid,client.client_id,b.model,classification,'running',now());
- if(!cands.length){releasePaid(reservation.id);const elig={approved:stages.approved,excluded:stages.excluded,router_rejected:routerRejected,classification,requested_model:b.model||null,paid_ceiling_usd:+setting('paid_ceiling_usd')||0};
+ if(!cands.length){releasePaid(reservation.id);const elig={approved:stages.approved,excluded:stages.excluded,router_rejected:routerRejected,classification,classification_trace:classDetail,requested_model:b.model||null,paid_ceiling_usd:+setting('paid_ceiling_usd')||0};
   db.prepare("UPDATE requests SET status='blocked',error=?,latency_ms=? WHERE id=?").run((C.localOnly(classification)?'classification_blocked':'no_eligible_model')+' | eligibility '+JSON.stringify(elig),Date.now()-started,rid);
   try{db.prepare('INSERT INTO request_attempts VALUES(?,?,?,?,?,?,?,?)').run(id(),rid,null,b.model,'blocked',JSON.stringify(elig).slice(0,900),Date.now()-started,now());}catch{}
   return err(res,C.localOnly(classification)||externalPaused()?403:503,externalPaused()&&!C.localOnly(classification)?'classification_blocked':C.localOnly(classification)?'classification_blocked':'no_eligible_model',externalPaused()&&!C.localOnly(classification)?'External routing is paused by the owner. Only local models may answer until resumed.':C.localOnly(classification)?'Confidential/restricted is local-only and no eligible local model is available. Fail-closed.':'No eligible approved model. Exclusion reasons are in error.eligibility.excluded (approved='+stages.approved+').',{request_id:rid,eligibility:elig});}

@@ -13,10 +13,13 @@ const DETECTORS=[
   re:/[\w.+-]+@[\w-]+\.[\w.]+|account(?:\s*number)?\s*[:#]?\s*[0-9][0-9-]{4,}|(?:\+\d[\s-]?){10,14}\d|\b\d{3}[- ]\d{3,4}[- ]\d{4}\b/gi},
  {kind:'secrets',label:'Secrets (keys, tokens)',max:10,level:'restricted',
   re:/-----BEGIN|api[_-]?key[\"']?\s*[:=]|password[\"']?\s*[:=]|bearer\s+[a-z0-9._-]{16,}|sk-[A-Za-z0-9_-]{16,}/gi},
+ // rc.58: bare topic words (invoice, salary, patient...) are ordinary
+ // conversation, not sensitive data. Financial/health raise only with
+ // sensitive context: a value, account/card number, or personal record.
  {kind:'financial',label:'Financial terms',max:20,level:'confidential',
-  re:/\b(invoice|salary|bank account|iban|credit card|payment due)\b/gi},
+  re:/\b(?:bank account|iban|credit card)\b[^\n]{0,24}\d|\b(?:invoice|salary|payment due)\b[^\n]{0,24}(?:[$\u00a3\u20ac\u20a6]\s?\d|\d[\d,]*\.?\d*\s?(?:usd|ngn|eur|gbp|dollars?|naira))|\bmy (?:salary|bank account|credit card|iban)\b[^\n]{0,24}\d/gi},
  {kind:'health',label:'Health information',max:20,level:'confidential',
-  re:/\b(diagnosis|patient|medical record|prescription|blood pressure)\b/gi}];
+  re:/\b(?:medical record|prescription)\b[^\n]{0,24}(?:for|of|:)\s*\w|\b(?:diagnosis|blood pressure)\b[^\n]{0,24}(?:\b(?:is|was)\b|:)\s*[\w\d]|\bpatient\b[^\n]{0,16}(?:name|id|record)\b/gi}];
 function detectContent(bodyText=''){const text=String(bodyText||'');const matches=[];
  for(const d of DETECTORS){const found=text.match(d.re)||[];
   if(found.length)matches.push({kind:d.kind,label:d.label,level:d.level,count:Math.min(found.length,d.max),max:d.max});}
