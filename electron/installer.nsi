@@ -21,7 +21,7 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APPNAME "NIKA Hub"
-!define APPVERSION "1.0.0-rc.65"
+!define APPVERSION "1.0.0-rc.66"
 !define /date INSTALLDATE "%Y%m%d"
 ; EstimatedSize KB = unpacked payload (measured du -sk win-unpacked); update per release. Standard for all OTSI installers incl. Studio.
 !define ESTIMATEDSIZE_KB 370432
@@ -42,8 +42,8 @@ SetCompressor lzma
 SetCompressorDictSize 4
 BrandingText "${APPNAME} ${APPVERSION} - ${PUBLISHER} - $(BrandSub)"
 ; Setup exe metadata (Properties > Details): owner/publisher OTSI Ltd.
-VIProductVersion "1.0.0.65"
-VIFileVersion "1.0.0.65"
+VIProductVersion "1.0.0.66"
+VIFileVersion "1.0.0.66"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup - private gateway for Jael"
@@ -59,6 +59,7 @@ VIAddVersionKey "FileVersion" "${APPVERSION}"
 ; installs, relaunches the Hub, then closes itself. No welcome/directory/
 ; finish pages, no language dialog. Normal double-click Setup unchanged.
 Var UpdateMode
+Var UpdateParams
 !include "FileFunc.nsh"
 Function SkipIfUpdate
   ${If} $UpdateMode == 1
@@ -74,6 +75,9 @@ FunctionEnd
 !insertmacro MUI_PAGE_DIRECTORY
 !define MUI_PAGE_HEADER_TEXT "Installing, please wait..."
 !define MUI_PAGE_HEADER_SUBTEXT "NIKA Hub is updating. Your data, keys and settings are preserved."
+; rc.66: force-show from instfiles PRE, after NSIS dialog exists
+; (.onGUIInit was too early and hidden launcher state re-hid it).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE ShowUpdateWindow
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdate
 !insertmacro MUI_PAGE_FINISH
@@ -196,9 +200,14 @@ FunctionEnd
 Function .onInit
   StrCpy $UpdateMode 0
   ${GetParameters} $R0
-  ClearErrors
-  ${GetOptions} $R0 "/UPDATE" $R1
-  ${IfNot} ${Errors}
+  StrCpy $UpdateParams $R0
+  ; rc.66 robust substring parse of full command line (GetOptions
+  ; behaviour was assumed, never runtime-proven on Windows).
+  Push $R0
+  Push "/UPDATE"
+  Call StrContains
+  Pop $R1
+  ${If} $R1 != ""
     StrCpy $UpdateMode 1
   ${EndIf}
   ; rc.65: an OLD installed Hub (<=rc.62) launches the bell update
@@ -233,6 +242,64 @@ Function .onInit
   ${Else}
     !insertmacro MUI_LANGDLL_DISPLAY
     Call CloseRunningHub
+  ${EndIf}
+FunctionEnd
+
+; rc.66: substring search (returns match tail or "").
+Function StrContains
+  Exch $R2
+  Exch
+  Exch $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  StrLen $R4 $R2
+  StrLen $R5 $R3
+  StrCpy $R6 0
+  loop:
+    StrCpy $R1 $R3 $R4 $R6
+    ${If} $R1 == $R2
+      StrCpy $R1 $R3 "" $R6
+      Goto done
+    ${EndIf}
+    IntOp $R6 $R6 + 1
+    ${If} $R6 > $R5
+      StrCpy $R1 ""
+      Goto done
+    ${EndIf}
+    Goto loop
+  done:
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Push $R1
+FunctionEnd
+
+; rc.66 launch-mode log: provable evidence of mode/flags/window.
+Function LogUpdateMode
+  Push $0
+  Push $1
+  StrCpy $1 "no"
+  ${If} ${Silent}
+    StrCpy $1 "yes"
+  ${EndIf}
+  FileOpen $0 "$TEMP\nika-hub-update.log" a
+  FileWrite $0 "setup version=${APPVERSION} updateMode=$UpdateMode silent=$1 params=$UpdateParams instdir=$INSTDIR$\r$\n"
+  FileClose $0
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; rc.66: force Setup window visible+foreground from instfiles PRE,
+; after the NSIS dialog exists (GUIInit ran before dialog creation).
+Function ShowUpdateWindow
+  Call LogUpdateMode
+  ${If} $UpdateMode == 1
+    System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)'
+    System::Call 'user32::SetForegroundWindow(p $HWNDPARENT)'
+    BringToFront
   ${EndIf}
 FunctionEnd
 

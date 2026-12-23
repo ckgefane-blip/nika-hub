@@ -14,7 +14,7 @@ async function t(n, fn) { try { await fn(); pass++; console.log('PASS', n); }
   catch (e) { fail++; console.log('FAIL', n, '-', e.message); } }
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-await t('version rc63', () => assert.equal(JSON.parse(read('package.json')).version, '1.0.0-rc.65'));
+await t('version rc63', () => assert.equal(JSON.parse(read('package.json')).version, '1.0.0-rc.66'));
 await t('UI: reveal-once modal + copy + reload refresh', () => {
   const s = read('public/base44/gateway-api-live.js');
   assert.ok(s.includes('showTokenOnce') && s.includes('data-tok-copy'));
@@ -36,7 +36,7 @@ await t('UI: manual Connect is Setup steps, no guide notice, no dead handler', (
 });
 await t('update UX: /UPDATE visible Setup, not silent /S', () => {
   const srv = read('src/server.js'), nsi = read('electron/installer.nsi');
-  assert.ok(srv.includes('&" /UPDATE",1,True'), 'visible waiter launch');
+  assert.ok(srv.includes("spawn(file,['/UPDATE']")&&srv.includes('windowsHide:false'),'direct visible Setup spawn');
   assert.ok(!srv.includes('&" /S",0,True'), 'no silent launch');
   assert.ok(srv.includes("'NIKA AI HUB.exe'"), 'real exe name');
   assert.ok(nsi.includes('"/UPDATE"') && nsi.includes('SkipIfUpdate'));

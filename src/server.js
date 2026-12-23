@@ -2555,11 +2555,26 @@ route('POST','/api/update/apply',async(req,res)=>{
      tasklist console either. */
   const vbs=path.join(dir,'apply-update.vbs');
   const q=p=>'"'+String(p).replace(/"/g,'""')+'"';
+  // rc.66: launch log so the update window behaviour is provable.
+  try{fs.appendFileSync(path.join(dir,'update-launch.log'),
+    new Date().toISOString()+' version='+chk.latest+' mode=direct-visible file='+file+'\n');}catch{}
+  // rc.66: spawn Setup DIRECTLY, visible. The old hidden wscript chain
+  // (windowsHide:true) propagated hidden window state to Setup, so the
+  // progress window never popped up (owner saw bell-panel progress only).
+  const setupChild=spawn(file,['/UPDATE'],
+   {detached:true,stdio:'ignore',windowsHide:false});setupChild.unref();
+  // Fallback waiter ONLY relaunches the Hub if Setup did not; it never
+  // launches Setup, so no hidden chain touches the Setup window.
   fs.writeFileSync(vbs,
     'Set sh=CreateObject("WScript.Shell")\r\n'
-   +'sh.Run Chr(34)&'+q(file)+'&Chr(34)&" /UPDATE",1,True\r\n'
-   +'WScript.Sleep 3000\r\n'
    +'Set svc=GetObject("winmgmts:\\\\root\\cimv2")\r\n'
+   +'gone=False\r\n'
+   +'For i=1 To 90\r\n'
+   +' WScript.Sleep 2000\r\n'
+   +' Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA AI HUB.exe\'")\r\n'
+   +' If procs.Count=0 Then gone=True\r\n'
+   +' If gone And procs.Count>0 Then WScript.Quit\r\n'
+   +'Next\r\n'
    +'Set procs=svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name=\'NIKA AI HUB.exe\'")\r\n'
    +'If procs.Count=0 Then sh.Run Chr(34)&'+q(hubExe)+'&Chr(34),1,False\r\n');
   const child=spawn('wscript.exe',['//B','//Nologo',vbs],
